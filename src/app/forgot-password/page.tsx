@@ -96,14 +96,17 @@ export default function ForgotPasswordPage() {
             <Link
               href={devLink}
               style={{
+                display: 'inline-block',
+                marginTop: '6px',
                 color: 'var(--accent-indigo)',
                 wordBreak: 'break-all',
                 textDecoration: 'underline',
                 fontFamily: 'monospace',
-                fontSize: '0.8rem',
+                fontSize: '0.85rem',
+                fontWeight: '600',
               }}
             >
-              {window?.location?.origin}{devLink}
+              👉 Deschide Linkul de Resetare ({devLink})
             </Link>
           </div>
         )}
@@ -119,12 +122,49 @@ export default function ForgotPasswordPage() {
                 id="reset-email"
                 type="email"
                 className="form-input"
-                placeholder="nume@nextapp.ro"
+                placeholder="nume@nextapp.ro sau emailul tău"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 required
                 autoFocus
               />
+
+              {/* 💡 Sugestii rapide pentru testare */}
+              <div style={{ marginTop: '10px', fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                <span>Conturi test existente în baza de date:</span>
+                <div style={{ display: 'flex', gap: '8px', marginTop: '6px', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    onClick={() => setEmail('admin@nextapp.ro')}
+                    className="badge"
+                    style={{
+                      cursor: 'pointer',
+                      border: '1px solid rgba(99, 102, 241, 0.4)',
+                      background: 'rgba(99, 102, 241, 0.12)',
+                      color: 'var(--accent-indigo)',
+                      padding: '4px 8px',
+                      borderRadius: '6px',
+                    }}
+                  >
+                    👤 admin@nextapp.ro
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEmail('user@nextapp.ro')}
+                    className="badge"
+                    style={{
+                      cursor: 'pointer',
+                      border: '1px solid rgba(16, 185, 129, 0.4)',
+                      background: 'rgba(16, 185, 129, 0.12)',
+                      color: '#10b981',
+                      padding: '4px 8px',
+                      borderRadius: '6px',
+                    }}
+                  >
+                    👤 user@nextapp.ro
+                  </button>
+                </div>
+              </div>
             </div>
 
             <button
@@ -138,6 +178,7 @@ export default function ForgotPasswordPage() {
             </button>
           </form>
         )}
+
 
         {/* Footer navigare */}
         <div

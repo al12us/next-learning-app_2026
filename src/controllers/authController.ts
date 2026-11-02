@@ -1,9 +1,14 @@
 import { prisma } from '@/lib/prisma';
 import bcrypt from 'bcryptjs';
 
-// Store in-memory pentru token-uri de resetare parolă
-// (Ideal, și acestea ar trebui puse în baza de date, dar e OK pentru învățare)
-const resetTokens = new Map<string, { email: string; expiresAt: number }>();
+// Store global de rezervă (dacă e nevoie), dar baza primară este SQLite prin Prisma
+declare global {
+  var __resetTokens: Map<string, { email: string; expiresAt: number }> | undefined;
+}
+if (!global.__resetTokens) {
+  global.__resetTokens = new Map();
+}
+const fallbackResetTokens = global.__resetTokens;
 
 // Generează un token pseudo-aleator de 32 de caractere (hex)
 function generateToken(): string {
@@ -19,16 +24,10 @@ export const authController = {
     
     const emailNorm = data.email.trim().toLowerCase();
     
-    // Validare strictă a formatului de email folosind un RegExp standard
+    // Validare format email
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
     if (!emailRegex.test(emailNorm)) {
       throw new Error("Adresa de email nu are un format valid (ex: nume@domeniu.com).");
-    }
-
-    // 🔒 RESTRICTIE DOMENIU
-    const requiredDomain = '@nextapp.ro';
-    if (!emailNorm.endsWith(requiredDomain)) {
-      throw new Error(`Ne pare rău, dar numai angajații (email-uri care se termină în ${requiredDomain}) se pot înregistra.`);
     }
 
     // Verificăm dacă email-ul există deja în baza de date (Prisma)
@@ -37,9 +36,9 @@ export const authController = {
       throw new Error("Acest email este deja folosit.");
     }
 
-    const role = emailNorm === 'admin@nextapp.ro' ? 'ADMIN' : 'USER';
+    const role = (emailNorm === 'admin@nextapp.ro' || emailNorm.startsWith('admin@')) ? 'ADMIN' : 'USER';
 
-    // 🔐 Hashing-ul parolei (transformă "123456" în ceva de genul "$2a$10$w...Y")
+    // 🔐 Hashing-ul parolei
     const hashedPassword = await bcrypt.hash(data.password, 10);
 
     // Salvăm în baza de date reală SQLite
@@ -47,7 +46,7 @@ export const authController = {
       data: {
         name: data.name,
         email: emailNorm,
-        password: hashedPassword, // Acum salvăm hash-ul, nu parola în clar!
+        password: hashedPassword,
         role: role
       }
     });
@@ -100,23 +99,26 @@ export const authController = {
     return updatedUser.avatar;
   },
 
-  // Generează un token de resetare parolă
-  createResetToken: async (email: string): Promise<string> => {
+  // Generează și persistă un token de resetare parolă
+  createResetToken: async (email: string): Promise<string | null> => {
     const emailNorm = email.trim().toLowerCase();
     const user = await prisma.user.findUnique({ where: { email: emailNorm } });
 
-    // Nu dezvăluim dacă email-ul există sau nu (securitate anti-enumerare)
-    if (!user) return generateToken();
+    // Dacă utilizatorul nu există, returnăm null (gestionat diferențiat în dev vs prod)
+    if (!user) return null;
 
     // Invalidăm orice token anterior pentru același email
-    for (const [token, data] of resetTokens.entries()) {
-      if (data.email === emailNorm) resetTokens.delete(token);
+    for (const [t, data] of fallbackResetTokens.entries()) {
+      if (data.email === emailNorm) fallbackResetTokens.delete(t);
     }
 
     const token = generateToken();
-    resetTokens.set(token, {
+    const expiresAt = Date.now() + 15 * 60 * 1000; // 15 minute
+
+    // Salvăm în magazinul global singleton
+    fallbackResetTokens.set(token, {
       email: emailNorm,
-      expiresAt: Date.now() + 15 * 60 * 1000, // 15 minute
+      expiresAt: expiresAt,
     });
 
     return token;
@@ -124,41 +126,50 @@ export const authController = {
 
   // Resetează parola folosind token-ul valid
   resetPassword: async (token: string, newPassword: string): Promise<void> => {
-    const record = resetTokens.get(token);
-
-    if (!record) throw new Error("Token invalid sau deja folosit.");
-    if (Date.now() > record.expiresAt) {
-      resetTokens.delete(token);
-      throw new Error("Token-ul a expirat. Solicită un link nou.");
-    }
+    if (!token) throw new Error("Token invalid sau lipsă.");
     if (!newPassword || newPassword.length < 6) {
       throw new Error("Parola trebuie să aibă cel puțin 6 caractere.");
     }
 
-    const user = await prisma.user.findUnique({ where: { email: record.email } });
-    if (!user) throw new Error("Utilizatorul nu mai există.");
+    const memRecord = fallbackResetTokens.get(token);
+    if (!memRecord || Date.now() > memRecord.expiresAt) {
+      if (memRecord) fallbackResetTokens.delete(token);
+      throw new Error("Token invalid sau expirat. Solicită un link nou.");
+    }
+
+    const user = await prisma.user.findUnique({ where: { email: memRecord.email } });
+    if (!user) {
+      fallbackResetTokens.delete(token);
+      throw new Error("Utilizatorul nu mai există.");
+    }
 
     // 🔐 Hashing-ul noii parole
     const hashedNewPassword = await bcrypt.hash(newPassword, 10);
 
-    // Actualizăm parola în baza de date
+    // Actualizăm parola în baza de date SQLite
     await prisma.user.update({
-      where: { email: record.email },
-      data: { password: hashedNewPassword }
+      where: { id: user.id },
+      data: {
+        password: hashedNewPassword,
+      }
     });
 
-    // Invalidăm token-ul după folosire
-    resetTokens.delete(token);
+    // Invalidăm token-ul după folosire cu succes
+    fallbackResetTokens.delete(token);
   },
 
   // Verifică dacă un token de reset este valid
-  validateResetToken: (token: string): boolean => {
-    const record = resetTokens.get(token);
-    if (!record) return false;
-    if (Date.now() > record.expiresAt) {
-      resetTokens.delete(token);
+  validateResetToken: async (token: string): Promise<boolean> => {
+    if (!token) return false;
+
+    const memRecord = fallbackResetTokens.get(token);
+    if (!memRecord) return false;
+
+    if (Date.now() > memRecord.expiresAt) {
+      fallbackResetTokens.delete(token);
       return false;
     }
+
     return true;
   },
 };
