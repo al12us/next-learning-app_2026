@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { authController } from '@/controllers/authController';
+import { verifyToken } from '@/lib/auth';
 
 export async function GET(request: NextRequest) {
   const tokenVal = request.cookies.get('auth-token')?.value;
@@ -9,29 +10,21 @@ export async function GET(request: NextRequest) {
   }
 
   try {
-    // Dacă token-ul a fost creat înainte de update (vechiul format ex: 'admin-secret'),
-    // va eșua aici sau nu va conține ":" — așa că forțăm utilizatorul să se relogheze
-    const decoded = Buffer.from(tokenVal, 'base64').toString('ascii');
-    const [email, secret] = decoded.split(':');
+    // Verificăm și decodăm JWT-ul criptografic
+    const payload = await verifyToken(tokenVal);
 
-    if (!email || !secret) {
+    if (!payload?.email) {
       return NextResponse.json({ authenticated: false }, { status: 401 });
     }
 
-    const user = await authController.getUserByEmail(email);
+    const user = await authController.getUserByEmail(payload.email);
 
     if (!user) {
       return NextResponse.json({ authenticated: false }, { status: 401 });
     }
 
-    // Validăm secretul pe baza rolului
-    const expectedSecret = user.role === 'ADMIN' ? 'admin-secret' : 'user-secret';
-    if (secret !== expectedSecret) {
-      return NextResponse.json({ authenticated: false }, { status: 401 });
-    }
-
     return NextResponse.json({ authenticated: true, user }, { status: 200 });
-  } catch (error) {
+  } catch {
     return NextResponse.json({ authenticated: false }, { status: 401 });
   }
 }

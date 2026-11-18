@@ -4,12 +4,12 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Image from 'next/image';
 
-interface Post {
+export interface Post {
   id: number;
   title: string;
   author: string;
   content: string;
-  imageUrl?: string;
+  imageUrl?: string | null;
 }
 
 export default function PostCard({ post }: { post: Post }) {

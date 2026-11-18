@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { authController } from '@/controllers/authController';
+import { signToken } from '@/lib/auth';
 
 // ─── Rate Limiter In-Memory (anti brute-force / bot) ─────────────────────────
 // Map<ip, { count, firstAttemptAt }>
@@ -95,18 +96,20 @@ export async function POST(request: Request) {
     // Răspunsul de succes
     const response = NextResponse.json({ message: 'Login cu succes', user }, { status: 200 });
 
-    // 🍪 ATRIBUIRE TOKEN BAZAT PE ROL ȘI IDENTITATE
-    const tokenSecret = user.role === 'ADMIN' ? 'admin-secret' : 'user-secret';
-    
-    // Codificăm emailul în token pentru a-l citi la /api/me (simulare JWT simplificată)
-    const tokenValue = Buffer.from(`${user.email}:${tokenSecret}`).toString('base64');
+    // 🍪 JWT real semnat criptografic cu HS256 (via jose)
+    const jwtToken = await signToken({
+      sub: String(user.id),
+      email: user.email,
+      role: user.role as 'ADMIN' | 'USER',
+      name: user.name,
+    });
 
-    response.cookies.set('auth-token', tokenValue, {
+    response.cookies.set('auth-token', jwtToken, {
       httpOnly: true,      // Previne accesul din JavaScript-ul clientului (Securitate XSS)
       secure: process.env.NODE_ENV === 'production', // Doar pe HTTPS în producție
       sameSite: 'strict',  // Protecție CSRF
       path: '/',           // Valabil pe tot site-ul
-      maxAge: 60 * 60 * 24 // Expiră într-o zi
+      maxAge: 60 * 60 * 24 // Expiră într-o zi (24h)
     });
 
     return response;

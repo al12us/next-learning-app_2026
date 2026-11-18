@@ -13,7 +13,7 @@ const fallbackResetTokens = global.__resetTokens;
 // Generează un token pseudo-aleator de 32 de caractere (hex)
 function generateToken(): string {
   const arr = new Uint8Array(16);
-  for (let i = 0; i < 16; i++) arr[i] = Math.floor(Math.random() * 256);
+  for (let i = 0; i < 16; i++) crypto.getRandomValues(arr);
   return Array.from(arr).map(b => b.toString(16).padStart(2, '0')).join('');
 }
 
@@ -21,9 +21,9 @@ export const authController = {
   // Creează un utilizator nou
   register: async (data: any) => {
     if (!data.email) throw new Error("Emailul este obligatoriu.");
-    
+
     const emailNorm = data.email.trim().toLowerCase();
-    
+
     // Validare format email
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
     if (!emailRegex.test(emailNorm)) {
@@ -36,7 +36,7 @@ export const authController = {
       throw new Error("Acest email este deja folosit.");
     }
 
-    const role = (emailNorm === 'admin@nextapp.ro' || emailNorm.startsWith('admin@')) ? 'ADMIN' : 'USER';
+    const role = emailNorm === 'admin@nextapp.ro' ? 'ADMIN' : 'USER';
 
     // 🔐 Hashing-ul parolei
     const hashedPassword = await bcrypt.hash(data.password, 10);
@@ -61,7 +61,7 @@ export const authController = {
 
     // Căutăm utilizatorul cu Prisma
     const user = await prisma.user.findUnique({ where: { email: emailNorm } });
-    
+
     // Verificăm dacă utilizatorul există
     if (!user) {
       throw new Error("Email sau parolă incorectă.");
@@ -69,7 +69,7 @@ export const authController = {
 
     // 🔐 Comparam parola introdusă cu hash-ul din baza de date
     const isMatch = await bcrypt.compare(data.password, user.password);
-    
+
     if (!isMatch) {
       throw new Error("Email sau parolă incorectă.");
     }
@@ -90,12 +90,12 @@ export const authController = {
     const emailNorm = email.trim().toLowerCase();
     const user = await prisma.user.findUnique({ where: { email: emailNorm } });
     if (!user) throw new Error("Utilizatorul nu există.");
-    
+
     const updatedUser = await prisma.user.update({
       where: { email: emailNorm },
       data: { avatar: avatarData }
     });
-    
+
     return updatedUser.avatar;
   },
 

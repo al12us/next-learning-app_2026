@@ -1,49 +1,91 @@
-import { NextResponse } from 'next/server';
-import type { NextRequest } from 'next/server';
+import { NextResponse, NextRequest } from 'next/server';
+import { jwtVerify } from 'jose';
 
-export function middleware(request: NextRequest) {
-  // 1. Verificăm dacă request-ul este pentru rutele API pe care vrem să le protejăm
-  if (request.nextUrl.pathname.startsWith('/api/posts')) {
-    
-    // 2. Lăsăm metodele sigure (GET) să treacă liber
+// Folosim jose direct în middleware (Edge Runtime compatible)
+// Nu folosim @/lib/auth pentru că middleware-ul rulează pe Edge Runtime
+// și path alias-urile pot fi problematice — importăm jose direct.
+const getJwtSecret = () =>
+  new TextEncoder().encode(process.env.JWT_SECRET ?? 'fallback-secret-replace-me-asap');
+
+interface AuthSession {
+  email: string;
+  role: 'ADMIN' | 'USER';
+}
+
+// Verificare criptografică reală a JWT-ului semnat cu HS256
+async function verifyAuthToken(tokenValue?: string): Promise<AuthSession | null> {
+  if (!tokenValue) return null;
+
+  try {
+    const { payload } = await jwtVerify(tokenValue, getJwtSecret());
+    const email = payload.email as string;
+    const role = payload.role as 'ADMIN' | 'USER';
+
+    if (!email || !role) return null;
+    if (role !== 'ADMIN' && role !== 'USER') return null;
+
+    return { email, role };
+  } catch {
+    // Token expirat, semnatură invalidă sau malformat
+    return null;
+  }
+}
+
+export async function middleware(request: NextRequest) {
+  const { pathname } = request.nextUrl;
+  const token = request.cookies.get('auth-token')?.value;
+  const session = await verifyAuthToken(token);
+
+  // ─── 1. Protecție rute API: /api/posts ─────────────────────────────────────
+  if (pathname.startsWith('/api/posts')) {
+    // GET este public (oricine poate citi articolele din blog)
     if (request.method === 'GET') {
       return NextResponse.next();
     }
 
-    // 3. Pentru modificări, verificăm cookie-ul
-    const authCookie = request.cookies.get('auth-token');
-    const token = authCookie?.value;
-
-    // Blocăm orice utilizator nelogat
-    if (!token) {
-      return NextResponse.json({ error: 'Neautorizat! Trebuie să fii logat.' }, { status: 401 });
+    // Pentru orice modificare (POST, PUT, DELETE), utilizatorul trebuie să fie autentificat
+    if (!session) {
+      return NextResponse.json(
+        { error: 'Neautorizat! Trebuie să fii autentificat pentru a efectua această acțiune.' },
+        { status: 401 }
+      );
     }
 
-    // 4. Verificăm rolurile pentru anumite metode HTTP
-    const isAdmin = token === 'admin-secret';
-    const isUser = token === 'user-secret';
-
+    // POST: orice utilizator autentificat (USER sau ADMIN) poate adăuga articole
     if (request.method === 'POST') {
-      // Și USER și ADMIN pot posta
-      if (!isAdmin && !isUser) {
-        return NextResponse.json({ error: 'Token invalid.' }, { status: 401 });
-      }
-    } else if (request.method === 'DELETE' || request.method === 'PUT') {
-      // DOAR ADMIN-ul poate șterge sau edita
-      if (!isAdmin) {
+      return NextResponse.next();
+    }
+
+    // PUT și DELETE: doar administratorii au dreptul de modificare/ștergere
+    if (request.method === 'PUT' || request.method === 'DELETE') {
+      if (session.role !== 'ADMIN') {
         return NextResponse.json(
-          { error: 'Acces interzis! Doar administratorii pot șterge sau edita articole.' },
-          { status: 403 } // 403 Forbidden (Ești logat, dar nu ai drepturi)
+          { error: 'Acces interzis! Doar administratorii pot edita sau șterge articole.' },
+          { status: 403 }
         );
       }
     }
   }
 
-  // Dacă a trecut de verificări sau nu este ruta /api/posts, mergem mai departe
+  // ─── 2. Protecție pagini private: /profile ─────────────────────────────────
+  if (pathname.startsWith('/profile')) {
+    if (!session) {
+      const loginUrl = new URL('/login', request.url);
+      loginUrl.searchParams.set('redirect', pathname);
+      return NextResponse.redirect(loginUrl);
+    }
+  }
+
+  // ─── 3. Pagini de Auth (/login, /register) când utilizatorul e deja conectat
+  if (pathname === '/login' || pathname === '/register') {
+    if (session) {
+      return NextResponse.redirect(new URL('/profile', request.url));
+    }
+  }
+
   return NextResponse.next();
 }
 
-// Spunem Next.js pe ce rute să execute acest middleware (optimizare performanță)
 export const config = {
-  matcher: ['/api/posts/:path*'],
+  matcher: ['/api/posts/:path*', '/profile/:path*', '/login', '/register'],
 };

@@ -1,53 +1,131 @@
+import { prisma } from '@/lib/prisma';
 import { htmlEscape } from '@/lib/security';
 
-// Mutăm "baza de date" aici, în stratul de date / controller
-let posts = [
-    { id: 1, title: "Primul meu articol Next.js", author: "Alexutu", content: "Next.js este un framework React fantastic care ne permite sa cream aplicatii web rapide.", imageUrl: "https://picsum.photos/seed/picsum1/800/400" },
-    { id: 2, title: "De ce iubesc Server Components", author: "Alexutu", content: "Server Components imbunatatesc performanta si securitatea aplicatiilor web.", imageUrl: "https://picsum.photos/seed/picsum2/800/400" }
-];
-
 export const postController = {
-  // GET: Returnează toate articolele
-  getAll: () => {
-    return posts;
+  // GET: Returnează toate articolele din baza de date SQLite
+  getAll: async () => {
+    // Populare automată inițială dacă baza de date nu are niciun articol
+    const count = await prisma.post.count();
+    if (count === 0) {
+      await prisma.post.createMany({
+        data: [
+          {
+            title: "Primul meu articol Next.js",
+            authorName: "Alexutu",
+            content: "Next.js este un framework React fantastic care ne permite să creăm aplicații web rapide și sigure.",
+            imageUrl: "https://picsum.photos/seed/picsum1/800/400"
+          },
+          {
+            title: "De ce iubesc Server Components",
+            authorName: "Alexutu",
+            content: "Server Components îmbunătățesc performanța și securitatea aplicațiilor web reducând pachetul de JavaScript trimis pe client.",
+            imageUrl: "https://picsum.photos/seed/picsum2/800/400"
+          }
+        ]
+      });
+    }
+
+    const posts = await prisma.post.findMany({
+      orderBy: { createdAt: 'desc' },
+      include: {
+        author: {
+          select: { id: true, name: true, email: true, role: true, avatar: true }
+        }
+      }
+    });
+
+    // Mapează autorul pentru compatibilitate cu interfața frontend (PostCard / PostsPage)
+    return posts.map(p => ({
+      id: p.id,
+      title: p.title,
+      author: p.author?.name || p.authorName,
+      authorId: p.authorId,
+      content: p.content,
+      imageUrl: p.imageUrl,
+      createdAt: p.createdAt,
+      updatedAt: p.updatedAt
+    }));
   },
 
-  // POST: Adaugă un articol nou (cu sanitizare)
-  create: (data: { title: string, author: string, content: string }) => {
+  // POST: Adaugă un articol nou în SQLite
+  create: async (data: { title: string; author?: string; content: string; authorId?: number; email?: string }) => {
     const sanitizedTitle = htmlEscape(data.title || '');
-    const sanitizedAuthor = htmlEscape(data.author || '');
+    const sanitizedAuthor = htmlEscape(data.author || 'Anonim');
     const sanitizedContent = htmlEscape(data.content || '');
 
+    // Dacă avem emailul utilizatorului autentificat, îl conectăm ca autor
+    let resolvedAuthorId = data.authorId;
+    if (!resolvedAuthorId && data.email) {
+      const user = await prisma.user.findUnique({ where: { email: data.email.toLowerCase().trim() } });
+      if (user) resolvedAuthorId = user.id;
+    }
+
     const randomSeed = Math.floor(Math.random() * 1000);
-    const newPost = { 
-        id: posts.length > 0 ? Math.max(...posts.map(p => p.id)) + 1 : 1, 
-        title: sanitizedTitle, 
-        author: sanitizedAuthor, 
+    const imageUrl = `https://picsum.photos/seed/${randomSeed}/800/400`;
+
+    const newPost = await prisma.post.create({
+      data: {
+        title: sanitizedTitle,
         content: sanitizedContent,
-        imageUrl: `https://picsum.photos/seed/${randomSeed}/800/400` 
+        authorName: sanitizedAuthor,
+        imageUrl,
+        authorId: resolvedAuthorId || null,
+      },
+      include: {
+        author: {
+          select: { id: true, name: true, email: true, role: true }
+        }
+      }
+    });
+
+    return {
+      id: newPost.id,
+      title: newPost.title,
+      author: newPost.author?.name || newPost.authorName,
+      authorId: newPost.authorId,
+      content: newPost.content,
+      imageUrl: newPost.imageUrl,
+      createdAt: newPost.createdAt
     };
-    
-    posts.push(newPost);
-    return newPost;
   },
 
-  // PUT: Actualizează un articol existent (cu sanitizare)
-  update: (id: number, data: { title?: string, content?: string }) => {
-    const index = posts.findIndex((p) => p.id === id);
-    if (index === -1) return null; // Nu a fost găsit
+  // PUT: Actualizează un articol existent în SQLite
+  update: async (id: number | string, data: { title?: string; content?: string }) => {
+    const numericId = Number(id);
+    const existing = await prisma.post.findUnique({ where: { id: numericId } });
+    if (!existing) return null;
 
-    if (data.title) posts[index].title = htmlEscape(data.title);
-    if (data.content) posts[index].content = htmlEscape(data.content);
+    const updated = await prisma.post.update({
+      where: { id: numericId },
+      data: {
+        ...(data.title ? { title: htmlEscape(data.title) } : {}),
+        ...(data.content ? { content: htmlEscape(data.content) } : {})
+      }
+    });
 
-    return posts[index];
+    return {
+      id: updated.id,
+      title: updated.title,
+      author: updated.authorName,
+      content: updated.content,
+      imageUrl: updated.imageUrl,
+      updatedAt: updated.updatedAt
+    };
   },
 
-  // DELETE: Șterge un articol
-  delete: (id: number) => {
-    const index = posts.findIndex((p) => p.id === id);
-    if (index === -1) return null; // Nu a fost găsit
+  // DELETE: Șterge un articol din SQLite
+  delete: async (id: number | string) => {
+    const numericId = Number(id);
+    const existing = await prisma.post.findUnique({ where: { id: numericId } });
+    if (!existing) return null;
 
-    const deleted = posts.splice(index, 1)[0];
-    return deleted;
+    const deleted = await prisma.post.delete({
+      where: { id: numericId }
+    });
+
+    return {
+      id: deleted.id,
+      title: deleted.title
+    };
   }
 };

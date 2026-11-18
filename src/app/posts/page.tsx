@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import PostForm from '@/components/PostForm';
 import PostCard from '@/components/PostCard';
+import { postController } from '@/controllers/postController';
 
 import { Metadata } from 'next';
 
@@ -9,23 +10,11 @@ export const metadata: Metadata = {
   description: 'Citește cele mai noi articole și postează propriile tale creații.',
 };
 
-interface Post {
-  id: number;
-  title: string;
-  author: string;
-  content: string;
-}
+export const dynamic = 'force-dynamic';
 
 export default async function PostsPage() {
-  // Citim din PROPRIUL nostru API de Backend
-  const response = await fetch('http://localhost:3000/api/posts', {
-    cache: 'no-store', // Date mereu proaspete (nu din cache static)
-  });
-
-  // Simulam o întârziere pentru a vedea Skeleton Loader-ul în acțiune!
-  await new Promise((resolve) => setTimeout(resolve, 2000));
-
-  const posts: Post[] = await response.json();
+  // Preluăm datele direct prin Controller pe Server (Server Component + Prisma SQLite)
+  const posts = await postController.getAll();
 
   return (
     <main className="app-container animate-fade-in" style={{ maxWidth: '840px' }}>

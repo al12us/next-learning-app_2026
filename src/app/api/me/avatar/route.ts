@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { authController } from '@/controllers/authController';
+import { verifyToken } from '@/lib/auth';
 
 export async function PUT(request: NextRequest) {
   try {
@@ -9,11 +10,10 @@ export async function PUT(request: NextRequest) {
       return NextResponse.json({ error: 'Neautorizat' }, { status: 401 });
     }
 
-    // Decodăm token-ul pentru a afla email-ul
-    const decoded = Buffer.from(tokenVal, 'base64').toString('ascii');
-    const [email, secret] = decoded.split(':');
+    // Verificăm și decodăm JWT-ul criptografic
+    const payload = await verifyToken(tokenVal);
 
-    if (!email || !secret) {
+    if (!payload?.email) {
       return NextResponse.json({ error: 'Token invalid' }, { status: 401 });
     }
 
@@ -30,7 +30,7 @@ export async function PUT(request: NextRequest) {
     }
 
     // Salvăm avatarul (base64)
-    await authController.updateAvatar(email, avatar);
+    await authController.updateAvatar(payload.email, avatar);
 
     return NextResponse.json({ message: 'Avatar actualizat cu succes', avatar }, { status: 200 });
 
