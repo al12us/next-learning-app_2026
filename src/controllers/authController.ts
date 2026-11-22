@@ -10,10 +10,10 @@ if (!global.__resetTokens) {
 }
 const fallbackResetTokens = global.__resetTokens;
 
-// Generează un token pseudo-aleator de 32 de caractere (hex)
+// Generează un token criptografic sigur de 64 de caractere (hex)
 function generateToken(): string {
-  const arr = new Uint8Array(16);
-  for (let i = 0; i < 16; i++) crypto.getRandomValues(arr);
+  const arr = new Uint8Array(32);
+  crypto.getRandomValues(arr);
   return Array.from(arr).map(b => b.toString(16).padStart(2, '0')).join('');
 }
 
@@ -171,5 +171,43 @@ export const authController = {
     }
 
     return true;
+  },
+
+  // Schimbă parola utilizatorului autentificat după verificarea parolei actuale
+  changePassword: async (email: string, currentPassword: string, newPassword: string): Promise<void> => {
+    if (!currentPassword || !newPassword) {
+      throw new Error("Parola actuală și parola nouă sunt obligatorii.");
+    }
+
+    if (newPassword.length < 8) {
+      throw new Error("Noua parolă trebuie să aibă cel puțin 8 caractere.");
+    }
+
+    const emailNorm = email.trim().toLowerCase();
+    const user = await prisma.user.findUnique({ where: { email: emailNorm } });
+
+    if (!user) {
+      throw new Error("Utilizatorul nu a fost găsit.");
+    }
+
+    // Verificăm dacă parola actuală introdusă este corectă
+    const isMatch = await bcrypt.compare(currentPassword, user.password);
+    if (!isMatch) {
+      throw new Error("Parola actuală este incorectă.");
+    }
+
+    // Nu permitem setarea aceleiași parole
+    const isSame = await bcrypt.compare(newPassword, user.password);
+    if (isSame) {
+      throw new Error("Noua parolă trebuie să fie diferită de cea actuală.");
+    }
+
+    // Hashing criptografic al noii parole
+    const hashedPassword = await bcrypt.hash(newPassword, 10);
+
+    await prisma.user.update({
+      where: { id: user.id },
+      data: { password: hashedPassword }
+    });
   },
 };

@@ -2,7 +2,8 @@ import Link from 'next/link';
 import PostForm from '@/components/PostForm';
 import PostCard from '@/components/PostCard';
 import { postController } from '@/controllers/postController';
-
+import { cookies } from 'next/headers';
+import { verifyToken } from '@/lib/auth';
 import { Metadata } from 'next';
 
 export const metadata: Metadata = {
@@ -13,8 +14,13 @@ export const metadata: Metadata = {
 export const dynamic = 'force-dynamic';
 
 export default async function PostsPage() {
-  // Preluăm datele direct prin Controller pe Server (Server Component + Prisma SQLite)
-  const posts = await postController.getAll();
+  // Preluăm sesiunea utilizatorului din cookie-ul JWT pe Server
+  const cookieStore = await cookies();
+  const token = cookieStore.get('auth-token')?.value;
+  const currentUser = token ? await verifyToken(token) : null;
+
+  // Preluăm articolele cu datele de like asociate utilizatorului curent
+  const posts = await postController.getAll(currentUser ? Number(currentUser.sub) : undefined);
 
   return (
     <main className="app-container animate-fade-in" style={{ maxWidth: '840px' }}>
@@ -26,7 +32,7 @@ export default async function PostsPage() {
           Blog & Articole 📝
         </h1>
         <p className="page-subtitle">
-          Listă randată pe server prin apelarea rutei interne <code>/api/posts</code>. Modificările sunt reflectate instant prin <code>router.refresh()</code>.
+          Listă randată pe server cu suport complet pentru <strong>Like-uri</strong> și <strong>Comentarii</strong>.
         </p>
       </div>
 
@@ -39,13 +45,13 @@ export default async function PostsPage() {
           </div>
         ) : (
           posts.map((post) => (
-            <PostCard key={post.id} post={post} />
+            <PostCard key={post.id} post={post} currentUser={currentUser} />
           ))
         )}
       </div>
 
-      {/* Formularul de Adăugare Articol */}
-      <PostForm />
+      {/* Formularul de Adăugare Articol (sau banner CTA dacă nu este logat) */}
+      <PostForm currentUser={currentUser} />
 
       <div style={{ borderTop: '1px solid var(--border-subtle)', paddingTop: '24px', marginTop: '36px' }}>
         <Link href="/" className="btn btn-ghost">

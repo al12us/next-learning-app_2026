@@ -8,26 +8,51 @@ datasource db {
 }
 
 model User {
-  id        Int      @id @default(autoincrement())
+  id        Int       @id @default(autoincrement())
   name      String
-  email     String   @unique
+  email     String    @unique
   password  String
-  role      String   @default("USER")
+  role      String    @default("USER")
   avatar    String?
   posts     Post[]
+  comments  Comment[]
+  likes     Like[]
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+}
+
+model Post {
+  id         Int       @id @default(autoincrement())
+  title      String
+  content    String
+  imageUrl   String?
+  authorName String    @default("Anonim")
+  author     User?     @relation(fields: [authorId], references: [id], onDelete: SetNull)
+  authorId   Int?
+  comments   Comment[]
+  likes      Like[]
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+}
+
+model Comment {
+  id        Int      @id @default(autoincrement())
+  content   String
+  post      Post     @relation(fields: [postId], references: [id], onDelete: Cascade)
+  postId    Int
+  author    User     @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  authorId  Int
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 }
 
-model Post {
-  id         Int      @id @default(autoincrement())
-  title      String
-  content    String
-  imageUrl   String?
-  authorName String   @default("Anonim")
-  author     User?    @relation(fields: [authorId], references: [id], onDelete: SetNull)
-  authorId   Int?
-  createdAt  DateTime @default(now())
-  updatedAt  DateTime @updatedAt
-}
+model Like {
+  id        Int      @id @default(autoincrement())
+  post      Post     @relation(fields: [postId], references: [id], onDelete: Cascade)
+  postId    Int
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId    Int
+  createdAt DateTime @default(now())
 
+  @@unique([postId, userId])
+}

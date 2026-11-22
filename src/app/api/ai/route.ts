@@ -1,12 +1,30 @@
-import { NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
+import { verifyToken } from '@/lib/auth';
 
 // Simulare baza de cuvinte cheie pentru a părea un AI real
 const techKeywords = ['react', 'next', 'javascript', 'typescript', 'api', 'server', 'client', 'frontend', 'backend'];
 const adjectives = ['Modern', 'Rapid', 'Avansat', 'Suprem', 'Interactiv', 'Sigur', 'Scalabil'];
 const nouns = ['Ghid', 'Tutorial', 'Introducere', 'Arhitectură', 'Proiect', 'Framework', 'Aplicație'];
 
-export async function POST(request: Request) {
+export async function POST(request: NextRequest) {
   try {
+    // 🔒 Protecție: asistentul AI este disponibil doar utilizatorilor autentificați
+    const tokenVal = request.cookies.get('auth-token')?.value;
+    if (!tokenVal) {
+      return NextResponse.json(
+        { error: "Trebuie să fii autentificat pentru a folosi asistentul AI." },
+        { status: 401 }
+      );
+    }
+
+    const payload = await verifyToken(tokenVal);
+    if (!payload) {
+      return NextResponse.json(
+        { error: "Sesiune invalidă sau expirată. Te rugăm să te reautentifici." },
+        { status: 401 }
+      );
+    }
+
     const { content, type } = await request.json();
 
     // 1. Simulam "Timpul de Gândire" al unui AI (1.5 secunde pana la 3 secunde)

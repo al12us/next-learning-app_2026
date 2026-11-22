@@ -2,8 +2,6 @@ import { NextResponse, NextRequest } from 'next/server';
 import { jwtVerify } from 'jose';
 
 // Folosim jose direct în middleware (Edge Runtime compatible)
-// Nu folosim @/lib/auth pentru că middleware-ul rulează pe Edge Runtime
-// și path alias-urile pot fi problematice — importăm jose direct.
 const getJwtSecret = () =>
   new TextEncoder().encode(process.env.JWT_SECRET ?? 'fallback-secret-replace-me-asap');
 
@@ -26,7 +24,6 @@ async function verifyAuthToken(tokenValue?: string): Promise<AuthSession | null>
 
     return { email, role };
   } catch {
-    // Token expirat, semnatură invalidă sau malformat
     return null;
   }
 }
@@ -36,7 +33,7 @@ export async function middleware(request: NextRequest) {
   const token = request.cookies.get('auth-token')?.value;
   const session = await verifyAuthToken(token);
 
-  // ─── 1. Protecție rute API: /api/posts ─────────────────────────────────────
+  // ─── 1. Protecție rute API Blog: /api/posts ───────────────────────────────
   if (pathname.startsWith('/api/posts')) {
     // GET este public (oricine poate citi articolele din blog)
     if (request.method === 'GET') {
@@ -51,23 +48,21 @@ export async function middleware(request: NextRequest) {
       );
     }
 
-    // POST: orice utilizator autentificat (USER sau ADMIN) poate adăuga articole
-    if (request.method === 'POST') {
-      return NextResponse.next();
-    }
+    // Validarea proprietății (autorul articolului vs ADMIN) se face la nivelul rutei API
+    return NextResponse.next();
+  }
 
-    // PUT și DELETE: doar administratorii au dreptul de modificare/ștergere
-    if (request.method === 'PUT' || request.method === 'DELETE') {
-      if (session.role !== 'ADMIN') {
-        return NextResponse.json(
-          { error: 'Acces interzis! Doar administratorii pot edita sau șterge articole.' },
-          { status: 403 }
-        );
-      }
+  // ─── 2. Protecție asistent AI: /api/ai ────────────────────────────────────
+  if (pathname.startsWith('/api/ai')) {
+    if (!session) {
+      return NextResponse.json(
+        { error: 'Neautorizat! Trebuie să fii autentificat pentru a folosi asistentul AI.' },
+        { status: 401 }
+      );
     }
   }
 
-  // ─── 2. Protecție pagini private: /profile ─────────────────────────────────
+  // ─── 3. Protecție pagini private: /profile ─────────────────────────────────
   if (pathname.startsWith('/profile')) {
     if (!session) {
       const loginUrl = new URL('/login', request.url);
@@ -76,7 +71,7 @@ export async function middleware(request: NextRequest) {
     }
   }
 
-  // ─── 3. Pagini de Auth (/login, /register) când utilizatorul e deja conectat
+  // ─── 4. Pagini de Auth (/login, /register) când utilizatorul e deja conectat
   if (pathname === '/login' || pathname === '/register') {
     if (session) {
       return NextResponse.redirect(new URL('/profile', request.url));
@@ -87,5 +82,5 @@ export async function middleware(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ['/api/posts/:path*', '/profile/:path*', '/login', '/register'],
+  matcher: ['/api/posts/:path*', '/api/ai/:path*', '/profile/:path*', '/login', '/register'],
 };

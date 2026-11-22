@@ -17,6 +17,15 @@ export default function ProfilePage() {
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  // Stări pentru schimbarea parolei
+  const [showPasswordForm, setShowPasswordForm] = useState(false);
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [passwordLoading, setPasswordLoading] = useState(false);
+  const [passwordSuccess, setPasswordSuccess] = useState('');
+  const [passwordError, setPasswordError] = useState('');
+
   useEffect(() => {
     fetch('/api/me')
       .then(res => {
@@ -74,6 +83,49 @@ export default function ProfilePage() {
     reader.readAsDataURL(file);
   };
 
+  const handleChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPasswordError('');
+    setPasswordSuccess('');
+
+    if (newPassword.length < 8) {
+      setPasswordError('Noua parolă trebuie să aibă cel puțin 8 caractere.');
+      return;
+    }
+
+    if (newPassword !== confirmPassword) {
+      setPasswordError('Noua parolă și confirmarea parolei nu coincid.');
+      return;
+    }
+
+    setPasswordLoading(true);
+
+    try {
+      const res = await fetch('/api/me/change-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ currentPassword, newPassword, confirmPassword })
+      });
+
+      const data = await res.json();
+
+      if (!res.ok) {
+        setPasswordError(data.error || 'Eroare la schimbarea parolei.');
+        return;
+      }
+
+      setPasswordSuccess(data.message || 'Parola a fost modificată cu succes!');
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmPassword('');
+      setTimeout(() => setShowPasswordForm(false), 2500);
+    } catch {
+      setPasswordError('Eroare de conexiune la server.');
+    } finally {
+      setPasswordLoading(false);
+    }
+  };
+
   if (loading) {
     return (
       <main className="app-container" style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: '80vh' }}>
@@ -103,7 +155,7 @@ export default function ProfilePage() {
     <main className="app-container animate-fade-in" style={{ padding: '40px 20px', maxWidth: '800px', margin: '0 auto' }}>
       <div className="page-header" style={{ marginBottom: '32px' }}>
         <h1 className="page-title">Profilul <span className="gradient-text">Meu</span></h1>
-        <p className="page-subtitle">Gestionează datele contului tău</p>
+        <p className="page-subtitle">Gestionează datele și securitatea contului tău</p>
       </div>
 
       <div className="glass-card" style={{ padding: '32px', display: 'flex', flexDirection: 'column', gap: '24px' }}>
@@ -135,7 +187,6 @@ export default function ProfilePage() {
           >
             {!user.avatar && user.name.charAt(0).toUpperCase()}
             
-            {/* Suprapunere la hover sau loading */}
             <div style={{
               position: 'absolute', inset: 0,
               background: uploadingAvatar ? 'rgba(0,0,0,0.6)' : 'rgba(0,0,0,0.3)',
@@ -175,19 +226,113 @@ export default function ProfilePage() {
           </div>
         </div>
 
-        {/* Secțiune Actiuni */}
-        <div style={{ marginTop: '16px', background: 'rgba(15, 23, 42, 0.5)', padding: '20px', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-bright)' }}>
-          <h3 style={{ fontSize: '1.1rem', marginBottom: '16px', fontWeight: '600' }}>Securitate</h3>
+        {/* Secțiune Securitate & Schimbare Parolă */}
+        <div style={{ marginTop: '16px', background: 'rgba(15, 23, 42, 0.5)', padding: '24px', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-bright)' }}>
+          <h3 style={{ fontSize: '1.1rem', marginBottom: '16px', fontWeight: '600', display: 'flex', alignItems: 'center', gap: '8px' }}>
+            🔒 Securitate Cont
+          </h3>
           
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
-            <div>
-              <div style={{ fontWeight: '500' }}>Parolă</div>
-              <div style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>Ultima modificare: la creare</div>
+          {!showPasswordForm ? (
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
+              <div>
+                <div style={{ fontWeight: '500' }}>Parolă Cont</div>
+                <div style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>Protejată criptografic cu bcrypt (cost 10)</div>
+              </div>
+              <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowPasswordForm(true);
+                    setPasswordSuccess('');
+                    setPasswordError('');
+                  }}
+                  className="btn btn-secondary btn-sm"
+                  style={{ padding: '8px 16px' }}
+                >
+                  🔑 Schimbă Parola
+                </button>
+                <Link href="/forgot-password" className="btn btn-ghost btn-sm" style={{ padding: '8px 14px' }}>
+                  Ai uitat parola?
+                </Link>
+              </div>
             </div>
-            <Link href="/forgot-password" className="btn btn-secondary btn-sm" style={{ padding: '8px 16px' }}>
-              Schimbă Parola
-            </Link>
-          </div>
+          ) : (
+            <form onSubmit={handleChangePassword} className="animate-fade-in" style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+              <div>
+                <label className="form-label" style={{ fontSize: '0.85rem' }}>Parola Actuală</label>
+                <input
+                  type="password"
+                  className="form-input"
+                  placeholder="Introdu parola pe care o folosești acum..."
+                  value={currentPassword}
+                  onChange={(e) => setCurrentPassword(e.target.value)}
+                  required
+                />
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '12px' }}>
+                <div>
+                  <label className="form-label" style={{ fontSize: '0.85rem' }}>Noua Parolă (minim 8 caractere)</label>
+                  <input
+                    type="password"
+                    className="form-input"
+                    placeholder="Minim 8 caractere..."
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="form-label" style={{ fontSize: '0.85rem' }}>Confirmă Noua Parolă</label>
+                  <input
+                    type="password"
+                    className="form-input"
+                    placeholder="Reintrodu noua parolă..."
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    required
+                  />
+                </div>
+              </div>
+
+              {passwordSuccess && (
+                <div style={{ padding: '10px 14px', background: 'rgba(16, 185, 129, 0.15)', border: '1px solid rgba(16, 185, 129, 0.4)', borderRadius: '8px', color: '#6ee7b7', fontSize: '0.9rem' }}>
+                  ✅ {passwordSuccess}
+                </div>
+              )}
+
+              {passwordError && (
+                <div style={{ padding: '10px 14px', background: 'rgba(239, 68, 68, 0.15)', border: '1px solid rgba(239, 68, 68, 0.4)', borderRadius: '8px', color: '#fca5a5', fontSize: '0.9rem' }}>
+                  ❌ {passwordError}
+                </div>
+              )}
+
+              <div style={{ display: 'flex', gap: '10px', marginTop: '6px' }}>
+                <button
+                  type="submit"
+                  disabled={passwordLoading}
+                  className="btn btn-primary btn-sm"
+                  style={{ padding: '9px 18px' }}
+                >
+                  {passwordLoading ? '⏳ Se actualizează...' : '💾 Salvează Noua Parolă'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowPasswordForm(false);
+                    setCurrentPassword('');
+                    setNewPassword('');
+                    setConfirmPassword('');
+                    setPasswordError('');
+                    setPasswordSuccess('');
+                  }}
+                  className="btn btn-ghost btn-sm"
+                >
+                  ✖ Anulează
+                </button>
+              </div>
+            </form>
+          )}
         </div>
 
       </div>
