@@ -1,35 +1,20 @@
 import { prisma } from '@/lib/prisma';
-import { htmlEscape } from '@/lib/security';
+import { parsePositiveInt } from '@/lib/security';
+
+export interface PostRequester {
+  id: number;
+  email: string;
+  role: 'ADMIN' | 'USER';
+}
 
 export const postController = {
-  // GET: Returnează toate articolele din baza de date SQLite cu like-uri și număr comentarii
+  // GET: Returnează toate articolele din baza de date SQLite cu like-uri și număr comentarii (fără PII/email public)
   getAll: async (currentUserId?: number) => {
-    // Populare automată inițială dacă baza de date nu are niciun articol
-    const count = await prisma.post.count();
-    if (count === 0) {
-      await prisma.post.createMany({
-        data: [
-          {
-            title: "Primul meu articol Next.js",
-            authorName: "Alexutu",
-            content: "Next.js este un framework React fantastic care ne permite să creăm aplicații web rapide și sigure.",
-            imageUrl: "https://picsum.photos/seed/picsum1/800/400"
-          },
-          {
-            title: "De ce iubesc Server Components",
-            authorName: "Alexutu",
-            content: "Server Components îmbunătățesc performanța și securitatea aplicațiilor web reducând pachetul de JavaScript trimis pe client.",
-            imageUrl: "https://picsum.photos/seed/picsum2/800/400"
-          }
-        ]
-      });
-    }
-
     const posts = await prisma.post.findMany({
       orderBy: { createdAt: 'desc' },
       include: {
         author: {
-          select: { id: true, name: true, email: true, role: true, avatar: true }
+          select: { id: true, name: true, role: true, avatar: true }
         },
         _count: {
           select: { comments: true, likes: true }
@@ -40,13 +25,12 @@ export const postController = {
       }
     });
 
-    // Mapează autorul pentru compatibilitate cu interfața frontend (PostCard / PostsPage)
+    // Mapează autorul fără a expune emailul către clienții publici
     return posts.map(p => ({
       id: p.id,
       title: p.title,
       author: p.author?.name || p.authorName,
       authorId: p.authorId,
-      authorEmail: p.author?.email || null,
       content: p.content,
       imageUrl: p.imageUrl,
       createdAt: p.createdAt,
@@ -57,22 +41,22 @@ export const postController = {
     }));
   },
 
-  // GET: Returnează un articol după ID cu toate comentariile și like-urile
+  // GET: Returnează un articol după ID cu toate comentariile și like-urile (fără PII/email public)
   getById: async (id: number | string, currentUserId?: number) => {
-    const numericId = Number(id);
-    if (isNaN(numericId)) return null;
+    const numericId = parsePositiveInt(id);
+    if (!numericId) return null;
 
     const post = await prisma.post.findUnique({
       where: { id: numericId },
       include: {
         author: {
-          select: { id: true, name: true, email: true, role: true, avatar: true }
+          select: { id: true, name: true, role: true, avatar: true }
         },
         comments: {
           orderBy: { createdAt: 'desc' },
           include: {
             author: {
-              select: { id: true, name: true, email: true, role: true, avatar: true }
+              select: { id: true, name: true, role: true, avatar: true }
             }
           }
         },
@@ -92,7 +76,6 @@ export const postController = {
       title: post.title,
       author: post.author?.name || post.authorName,
       authorId: post.authorId,
-      authorEmail: post.author?.email || null,
       content: post.content,
       imageUrl: post.imageUrl,
       createdAt: post.createdAt,
@@ -107,7 +90,6 @@ export const postController = {
         author: {
           id: c.author.id,
           name: c.author.name,
-          email: c.author.email,
           role: c.author.role,
           avatar: c.author.avatar
         }
@@ -115,13 +97,12 @@ export const postController = {
     };
   },
 
-  // POST: Adaugă un articol nou în SQLite
+  // POST: Adaugă un articol nou în SQLite (React escapează nativ la randare — fără double-escaping în DB)
   create: async (data: { title: string; author?: string; content: string; authorId?: number; email?: string }) => {
-    const sanitizedTitle = htmlEscape(data.title || '');
-    const sanitizedAuthor = htmlEscape(data.author || 'Anonim');
-    const sanitizedContent = htmlEscape(data.content || '');
+    const cleanTitle = (data.title || '').trim();
+    const cleanAuthor = (data.author || 'Anonim').trim();
+    const cleanContent = (data.content || '').trim();
 
-    // Dacă avem emailul utilizatorului autentificat, îl conectăm ca autor
     let resolvedAuthorId = data.authorId;
     if (!resolvedAuthorId && data.email) {
       const user = await prisma.user.findUnique({ where: { email: data.email.toLowerCase().trim() } });
@@ -133,15 +114,15 @@ export const postController = {
 
     const newPost = await prisma.post.create({
       data: {
-        title: sanitizedTitle,
-        content: sanitizedContent,
-        authorName: sanitizedAuthor,
+        title: cleanTitle,
+        content: cleanContent,
+        authorName: cleanAuthor,
         imageUrl,
         authorId: resolvedAuthorId || null,
       },
       include: {
         author: {
-          select: { id: true, name: true, email: true, role: true }
+          select: { id: true, name: true, role: true }
         }
       }
     });
@@ -161,28 +142,39 @@ export const postController = {
   update: async (
     id: number | string,
     data: { title?: string; content?: string },
-    requester: { email: string; role: 'ADMIN' | 'USER' }
+    requester: PostRequester
   ) => {
-    const numericId = Number(id);
+    const numericId = parsePositiveInt(id);
+    if (!numericId) {
+      return { success: false, status: 400, message: "ID-ul articolului este invalid!" };
+    }
+
     const existing = await prisma.post.findUnique({
       where: { id: numericId },
-      include: { author: true }
+      include: { author: { select: { id: true, name: true } } }
     });
     if (!existing) {
       return { success: false, status: 404, message: "Articolul nu a fost găsit!" };
     }
 
     // Doar autorul sau un utilizator cu rol ADMIN poate edita
-    const isOwner = existing.author?.email?.toLowerCase() === requester.email.toLowerCase();
+    const isOwner = existing.authorId !== null && existing.authorId === requester.id;
     if (!isOwner && requester.role !== 'ADMIN') {
       return { success: false, status: 403, message: "Nu ai permisiunea de a edita acest articol!" };
+    }
+
+    const cleanTitle = typeof data.title === 'string' ? data.title.trim() : undefined;
+    const cleanContent = typeof data.content === 'string' ? data.content.trim() : undefined;
+
+    if ((data.title !== undefined && !cleanTitle) || (data.content !== undefined && !cleanContent)) {
+      return { success: false, status: 400, message: "Titlul și conținutul nu pot fi goale!" };
     }
 
     const updated = await prisma.post.update({
       where: { id: numericId },
       data: {
-        ...(data.title ? { title: htmlEscape(data.title) } : {}),
-        ...(data.content ? { content: htmlEscape(data.content) } : {})
+        ...(cleanTitle ? { title: cleanTitle } : {}),
+        ...(cleanContent ? { content: cleanContent } : {})
       }
     });
 
@@ -194,7 +186,6 @@ export const postController = {
         title: updated.title,
         author: existing.author?.name || updated.authorName,
         authorId: updated.authorId,
-        authorEmail: existing.author?.email || null,
         content: updated.content,
         imageUrl: updated.imageUrl,
         updatedAt: updated.updatedAt
@@ -205,19 +196,23 @@ export const postController = {
   // DELETE: Șterge un articol din SQLite cu verificare de permisiune
   delete: async (
     id: number | string,
-    requester: { email: string; role: 'ADMIN' | 'USER' }
+    requester: PostRequester
   ) => {
-    const numericId = Number(id);
+    const numericId = parsePositiveInt(id);
+    if (!numericId) {
+      return { success: false, status: 400, message: "ID-ul articolului este invalid!" };
+    }
+
     const existing = await prisma.post.findUnique({
       where: { id: numericId },
-      include: { author: true }
+      select: { id: true, title: true, authorId: true }
     });
     if (!existing) {
       return { success: false, status: 404, message: "Articolul nu a fost găsit!" };
     }
 
     // Doar autorul sau un utilizator cu rol ADMIN poate șterge
-    const isOwner = existing.author?.email?.toLowerCase() === requester.email.toLowerCase();
+    const isOwner = existing.authorId !== null && existing.authorId === requester.id;
     if (!isOwner && requester.role !== 'ADMIN') {
       return { success: false, status: 403, message: "Nu ai permisiunea de a șterge acest articol!" };
     }
@@ -238,7 +233,11 @@ export const postController = {
 
   // TOGGLE LIKE: Like / Unlike pe un articol
   toggleLike: async (postId: number | string, userId: number) => {
-    const numericPostId = Number(postId);
+    const numericPostId = parsePositiveInt(postId);
+    if (!numericPostId) {
+      return { success: false, status: 400, message: "ID-ul articolului este invalid!" };
+    }
+
     const post = await prisma.post.findUnique({ where: { id: numericPostId } });
     if (!post) {
       return { success: false, status: 404, message: "Articolul nu a fost găsit!" };
@@ -273,28 +272,30 @@ export const postController = {
 
   // ADD COMMENT: Adaugă comentariu pe un articol
   addComment: async (postId: number | string, userId: number, content: string) => {
-    const numericPostId = Number(postId);
+    const numericPostId = parsePositiveInt(postId);
+    if (!numericPostId) {
+      return { success: false, status: 400, message: "ID-ul articolului este invalid!" };
+    }
+
     const post = await prisma.post.findUnique({ where: { id: numericPostId } });
     if (!post) {
       return { success: false, status: 404, message: "Articolul nu a fost găsit!" };
     }
 
-    const trimmed = content?.trim();
+    const trimmed = typeof content === 'string' ? content.trim() : '';
     if (!trimmed) {
       return { success: false, status: 400, message: "Comentariul nu poate fi gol!" };
     }
-
-    const sanitizedContent = htmlEscape(trimmed);
 
     const comment = await prisma.comment.create({
       data: {
         postId: numericPostId,
         authorId: userId,
-        content: sanitizedContent
+        content: trimmed
       },
       include: {
         author: {
-          select: { id: true, name: true, email: true, role: true, avatar: true }
+          select: { id: true, name: true, role: true, avatar: true }
         }
       }
     });
@@ -311,19 +312,36 @@ export const postController = {
     };
   },
 
-  // DELETE COMMENT: Șterge un comentariu cu verificare de permisiune
-  deleteComment: async (commentId: number | string, requester: { email: string, role: string }) => {
-    const numericCommentId = Number(commentId);
+  // DELETE COMMENT: Șterge un comentariu cu verificare de apartenență la articol și permisiune
+  deleteComment: async (
+    commentId: number | string,
+    requester: PostRequester,
+    expectedPostId?: number | string
+  ) => {
+    const numericCommentId = parsePositiveInt(commentId);
+    if (!numericCommentId) {
+      return { success: false, status: 400, message: "ID-ul comentariului este invalid!" };
+    }
+
+    const numericPostId = expectedPostId !== undefined ? parsePositiveInt(expectedPostId) : null;
+    if (expectedPostId !== undefined && !numericPostId) {
+      return { success: false, status: 400, message: "ID-ul articolului este invalid!" };
+    }
+
     const comment = await prisma.comment.findUnique({
       where: { id: numericCommentId },
-      include: { author: true }
+      select: { id: true, postId: true, authorId: true }
     });
 
     if (!comment) {
       return { success: false, status: 404, message: "Comentariul nu a fost găsit!" };
     }
 
-    const isOwner = comment.author.email.toLowerCase() === requester.email.toLowerCase();
+    if (numericPostId !== null && comment.postId !== numericPostId) {
+      return { success: false, status: 404, message: "Comentariul nu aparține acestui articol!" };
+    }
+
+    const isOwner = comment.authorId === requester.id;
     if (!isOwner && requester.role !== 'ADMIN') {
       return { success: false, status: 403, message: "Nu ai permisiunea de a șterge acest comentariu!" };
     }

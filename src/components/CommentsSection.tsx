@@ -7,7 +7,6 @@ import Link from 'next/link';
 export interface CommentAuthor {
   id: number;
   name: string;
-  email: string;
   role: string;
   avatar?: string | null;
 }
@@ -20,10 +19,10 @@ export interface CommentItem {
 }
 
 export interface CurrentUser {
-  email: string;
+  id?: number;
+  sub?: string;
   role: 'ADMIN' | 'USER';
   name?: string;
-  sub?: string;
 }
 
 interface CommentsSectionProps {
@@ -44,7 +43,8 @@ export default function CommentsSection({
   const [deletingId, setDeletingId] = useState<number | null>(null);
   const [errorMessage, setErrorMessage] = useState('');
 
-  // Formatare dată relativă sau prietenoasă
+  const currentUserId = currentUser?.id ?? (currentUser?.sub ? Number(currentUser.sub) : null);
+
   const formatDate = (dateInput: string | Date) => {
     const d = new Date(dateInput);
     return d.toLocaleDateString('ro-RO', {
@@ -56,7 +56,6 @@ export default function CommentsSection({
     });
   };
 
-  // Trimitere comentariu nou
   const handleAddComment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newComment.trim()) return;
@@ -83,7 +82,6 @@ export default function CommentsSection({
         return;
       }
 
-      // Adăugăm comentariul nou în capul listei
       setComments([data.comment, ...comments]);
       setNewComment('');
       router.refresh();
@@ -94,7 +92,6 @@ export default function CommentsSection({
     }
   };
 
-  // Ștergere comentariu (permis doar autorului sau ADMIN)
   const handleDeleteComment = async (commentId: number) => {
     if (!confirm('Sigur dorești să ștergi acest comentariu?')) return;
 
@@ -201,11 +198,7 @@ export default function CommentsSection({
           </div>
         ) : (
           comments.map((comment) => {
-            const isCommentAuthor = !!(
-              currentUser?.email &&
-              comment.author?.email &&
-              comment.author.email.toLowerCase() === currentUser.email.toLowerCase()
-            );
+            const isCommentAuthor = Boolean(currentUserId && comment.author?.id === currentUserId);
             const canDelete = isCommentAuthor || currentUser?.role === 'ADMIN';
 
             return (
@@ -225,15 +218,25 @@ export default function CommentsSection({
                       width: '32px',
                       height: '32px',
                       borderRadius: '50%',
-                      background: comment.author?.avatar ? `url(${comment.author.avatar}) center/cover` : 'var(--gradient-cyan-indigo)',
+                      background: 'var(--gradient-cyan-indigo)',
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
                       color: '#fff',
                       fontSize: '0.85rem',
-                      fontWeight: '700'
+                      fontWeight: '700',
+                      overflow: 'hidden',
+                      flexShrink: 0,
                     }}>
-                      {!comment.author?.avatar && (comment.author?.name ? comment.author.name.charAt(0).toUpperCase() : '?')}
+                      {comment.author?.avatar ? (
+                        <img
+                          src={comment.author.avatar}
+                          alt={comment.author.name}
+                          style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                        />
+                      ) : (
+                        comment.author?.name ? comment.author.name.charAt(0).toUpperCase() : '?'
+                      )}
                     </div>
                     <div>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>

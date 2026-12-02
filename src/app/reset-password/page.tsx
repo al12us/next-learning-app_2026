@@ -8,7 +8,12 @@ function ResetPasswordForm() {
   const searchParams = useSearchParams();
   const token = searchParams.get('token') ?? '';
 
-  const [tokenValid, setTokenValid] = useState<boolean | null>(null); // null = loading
+  const [tokenValidation, setTokenValidation] = useState<{ token: string; valid: boolean } | null>(null);
+  const tokenValid = !token
+    ? false
+    : tokenValidation?.token === token
+      ? tokenValidation.valid
+      : null; // null = loading
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -20,21 +25,27 @@ function ResetPasswordForm() {
 
   // Validăm token-ul la încărcarea paginii
   useEffect(() => {
-    if (!token) {
-      setTokenValid(false);
-      return;
-    }
+    if (!token) return;
+    let cancelled = false;
 
     fetch(`/api/reset-password?token=${encodeURIComponent(token)}`)
-      .then(res => setTokenValid(res.ok))
-      .catch(() => setTokenValid(false));
+      .then((res) => {
+        if (!cancelled) setTokenValidation({ token, valid: res.ok });
+      })
+      .catch(() => {
+        if (!cancelled) setTokenValidation({ token, valid: false });
+      });
+
+    return () => {
+      cancelled = true;
+    };
   }, [token]);
 
   // Forța parolei
   const strength = (() => {
     if (!newPassword) return { score: 0, label: '', color: '' };
     let score = 0;
-    if (newPassword.length >= 6) score++;
+    if (newPassword.length >= 8) score++;
     if (newPassword.length >= 10) score++;
     if (/[A-Z]/.test(newPassword)) score++;
     if (/[0-9]/.test(newPassword)) score++;
@@ -52,8 +63,8 @@ function ResetPasswordForm() {
       setStatus({ type: 'error', message: 'Parolele nu se potrivesc.' });
       return;
     }
-    if (newPassword.length < 6) {
-      setStatus({ type: 'error', message: 'Parola trebuie să aibă cel puțin 6 caractere.' });
+    if (newPassword.length < 8) {
+      setStatus({ type: 'error', message: 'Parola trebuie să aibă cel puțin 8 caractere.' });
       return;
     }
 
@@ -72,7 +83,7 @@ function ResetPasswordForm() {
       if (!res.ok) {
         setStatus({ type: 'error', message: data.error });
         if (data.error?.includes('expirat') || data.error?.includes('invalid')) {
-          setTokenValid(false);
+          setTokenValidation({ token, valid: false });
         }
       } else {
         setStatus({ type: 'success', message: data.message });
@@ -165,10 +176,11 @@ function ResetPasswordForm() {
               id="new-password"
               type={showPassword ? 'text' : 'password'}
               className="form-input"
-              placeholder="Cel puțin 6 caractere"
+              placeholder="Cel puțin 8 caractere"
               value={newPassword}
               onChange={(e) => setNewPassword(e.target.value)}
               required
+              minLength={8}
               autoFocus
               style={{ paddingRight: '44px' }}
             />
@@ -229,7 +241,7 @@ function ResetPasswordForm() {
           type="submit"
           id="reset-submit-btn"
           className="btn btn-primary"
-          disabled={isLoading || newPassword !== confirmPassword || newPassword.length < 6}
+          disabled={isLoading || newPassword !== confirmPassword || newPassword.length < 8}
           style={{ width: '100%', padding: '12px', marginTop: '4px' }}
         >
           {isLoading ? '⏳ Se procesează...' : '✅ Resetează Parola'}

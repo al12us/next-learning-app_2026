@@ -1,6 +1,9 @@
+/**
+ * Escapează caracterele HTML speciale (util pentru contexte HTML brute, non-React).
+ */
 export function htmlEscape(input: string): string {
   if (!input) return "";
-  
+
   const escapeMap: Record<string, string> = {
     "&": "&amp;",
     "<": "&lt;",
@@ -10,4 +13,52 @@ export function htmlEscape(input: string): string {
   };
 
   return String(input).replace(/[&<>"']/g, (c: string) => escapeMap[c]);
+}
+
+/**
+ * Eroare controlată de aplicație cu cod HTTP explicit.
+ * Previne scurgerea mesajelor interne Prisma / SQLite către client.
+ */
+export class AppError extends Error {
+  constructor(message: string, public readonly status: number = 400) {
+    super(message);
+    this.name = 'AppError';
+  }
+}
+
+/**
+ * Parsează și validează un ID numeric întreg pozitiv.
+ */
+export function parsePositiveInt(value: unknown): number | null {
+  if (typeof value !== 'number' && typeof value !== 'string') return null;
+  const trimmed = typeof value === 'string' ? value.trim() : value;
+  if (trimmed === '') return null;
+  const num = Number(trimmed);
+  return Number.isInteger(num) && num > 0 ? num : null;
+}
+
+const ALLOWED_AVATAR_DATA_URL_REGEX =
+  /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/]+=*$/;
+
+/**
+ * Validează strict că avatarul este un Data URL base64 pentru imagini raster permise
+ * (exclude SVG și blochează caractere ce ar putea injecta CSS sau atribute).
+ */
+export function isValidAvatarDataUrl(value: unknown, maxLength = 2.8 * 1024 * 1024): value is string {
+  if (typeof value !== 'string') return false;
+  if (value.length === 0 || value.length > maxLength) return false;
+  return ALLOWED_AVATAR_DATA_URL_REGEX.test(value);
+}
+
+/**
+ * Validează un parametru redirect intern pentru a preveni atacurile Open Redirect.
+ */
+export function getSafeRedirectPath(redirectParam: string | null, fallback = '/posts'): string {
+  if (!redirectParam) return fallback;
+  const trimmed = redirectParam.trim();
+  // Trebuie să fie cale relativă internă (începe cu un singur '/')
+  if (!trimmed.startsWith('/') || trimmed.startsWith('//') || trimmed.startsWith('/\\')) {
+    return fallback;
+  }
+  return trimmed;
 }

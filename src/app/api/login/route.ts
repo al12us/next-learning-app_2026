@@ -1,102 +1,36 @@
 import { NextResponse } from 'next/server';
 import { authController } from '@/controllers/authController';
 import { signToken } from '@/lib/auth';
-
-// ─── Rate Limiter In-Memory (anti brute-force / bot) ─────────────────────────
-// Map<ip, { count, firstAttemptAt }>
-const rateLimitMap = new Map<string, { count: number; firstAttemptAt: number }>();
-
-const RATE_LIMIT_MAX = 5;        // max tentative
-const RATE_LIMIT_WINDOW = 15 * 60 * 1000; // 15 minute în ms
-
-function getRealIP(request: Request): string {
-  const forwarded = request.headers.get('x-forwarded-for');
-  if (forwarded) return forwarded.split(',')[0].trim();
-  return request.headers.get('x-real-ip') ?? '0.0.0.0';
-}
-
-function checkRateLimit(ip: string): { allowed: boolean; remainingMs?: number } {
-  const now = Date.now();
-  const record = rateLimitMap.get(ip);
-
-  if (!record) {
-    // Prima tentativă de la acest IP
-    rateLimitMap.set(ip, { count: 1, firstAttemptAt: now });
-    return { allowed: true };
-  }
-
-  const windowElapsed = now - record.firstAttemptAt;
-
-  if (windowElapsed > RATE_LIMIT_WINDOW) {
-    // Fereastra a expirat — resetăm contorul
-    rateLimitMap.set(ip, { count: 1, firstAttemptAt: now });
-    return { allowed: true };
-  }
-
-  if (record.count >= RATE_LIMIT_MAX) {
-    // Prea multe tentative în fereastra curentă
-    const remainingMs = RATE_LIMIT_WINDOW - windowElapsed;
-    return { allowed: false, remainingMs };
-  }
-
-  // Incrementăm contorul
-  record.count++;
-  rateLimitMap.set(ip, record);
-  return { allowed: true };
-}
-
-// Curăță intrările expirate periodic (la fiecare 100 de cereri)
-let requestCount = 0;
-function maybeCleanup() {
-  requestCount++;
-  if (requestCount % 100 === 0) {
-    const now = Date.now();
-    for (const [ip, record] of rateLimitMap.entries()) {
-      if (now - record.firstAttemptAt > RATE_LIMIT_WINDOW) {
-        rateLimitMap.delete(ip);
-      }
-    }
-  }
-}
-// ─────────────────────────────────────────────────────────────────────────────
+import { AppError } from '@/lib/security';
+import {
+  getClientIP,
+  checkRateLimit,
+  resetRateLimit,
+  rateLimitExceededResponse,
+} from '@/lib/rateLimit';
 
 export async function POST(request: Request) {
   try {
-    const ip = getRealIP(request);
-    maybeCleanup();
-
-    // Verificare rate limit
-    const rl = checkRateLimit(ip);
+    const ip = getClientIP(request);
+    const rl = checkRateLimit('login', ip, 5);
     if (!rl.allowed) {
-      const minutesLeft = Math.ceil((rl.remainingMs ?? RATE_LIMIT_WINDOW) / 60000);
-      return NextResponse.json(
-        { error: `Prea multe încercări. Încearcă din nou în ${minutesLeft} minut${minutesLeft !== 1 ? 'e' : ''}.` },
-        {
-          status: 429,
-          headers: {
-            'Retry-After': String(Math.ceil((rl.remainingMs ?? RATE_LIMIT_WINDOW) / 1000)),
-            'X-RateLimit-Limit': String(RATE_LIMIT_MAX),
-          },
-        }
-      );
+      return rateLimitExceededResponse(rl.remainingMs ?? 15 * 60 * 1000, 5);
     }
 
     const body = await request.json();
-
     if (!body.email || !body.password) {
       return NextResponse.json({ error: 'Email și parolă obligatorii.' }, { status: 400 });
     }
 
-    // Verificăm credențialele în controller
-    const user = await authController.login(body);
+    const user = await authController.login({
+      email: body.email,
+      password: body.password,
+    });
 
-    // La autentificare reușită — resetăm contorul pentru acest IP
-    rateLimitMap.delete(ip);
+    resetRateLimit('login', ip);
 
-    // Răspunsul de succes
     const response = NextResponse.json({ message: 'Login cu succes', user }, { status: 200 });
 
-    // 🍪 JWT real semnat criptografic cu HS256 (via jose)
     const jwtToken = await signToken({
       sub: String(user.id),
       email: user.email,
@@ -105,15 +39,19 @@ export async function POST(request: Request) {
     });
 
     response.cookies.set('auth-token', jwtToken, {
-      httpOnly: true,      // Previne accesul din JavaScript-ul clientului (Securitate XSS)
-      secure: process.env.NODE_ENV === 'production', // Doar pe HTTPS în producție
-      sameSite: 'strict',  // Protecție CSRF
-      path: '/',           // Valabil pe tot site-ul
-      maxAge: 60 * 60 * 24 // Expiră într-o zi (24h)
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'strict',
+      path: '/',
+      maxAge: 60 * 60 * 24,
     });
 
     return response;
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message || 'Eroare internă' }, { status: 401 });
+  } catch (error) {
+    if (error instanceof AppError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    console.error('[POST /api/login]', error);
+    return NextResponse.json({ error: 'Eroare internă la autentificare.' }, { status: 500 });
   }
 }

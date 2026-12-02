@@ -5,8 +5,9 @@ import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 
 export interface CurrentUser {
+  id?: number;
   name: string;
-  email: string;
+  email?: string;
   role: 'ADMIN' | 'USER';
 }
 
@@ -80,7 +81,7 @@ export default function PostForm({ currentUser }: PostFormProps) {
       } else {
         alert(data.error || "Eroare la generarea cu AI.");
       }
-    } catch (err) {
+    } catch {
       alert("Eroare de conexiune la asistentul AI.");
     } finally {
       setIsGenerating(null);

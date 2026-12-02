@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { postController } from '@/controllers/postController';
-import { verifyToken } from '@/lib/auth';
+import { getAuthenticatedUser } from '@/lib/session';
 
 interface RouteContext {
   params: Promise<{ id: string }>;
@@ -9,18 +9,10 @@ interface RouteContext {
 // POST: Adaugă un comentariu nou pe articol
 export async function POST(request: NextRequest, context: RouteContext) {
   try {
-    const tokenVal = request.cookies.get('auth-token')?.value;
-    if (!tokenVal) {
+    const user = await getAuthenticatedUser(request);
+    if (!user) {
       return NextResponse.json(
         { error: 'Trebuie să fii autentificat pentru a lăsa un comentariu.' },
-        { status: 401 }
-      );
-    }
-
-    const payload = await verifyToken(tokenVal);
-    if (!payload?.sub) {
-      return NextResponse.json(
-        { error: 'Sesiune invalidă sau expirată.' },
         { status: 401 }
       );
     }
@@ -35,7 +27,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
       );
     }
 
-    const result = await postController.addComment(id, Number(payload.sub), body.content);
+    const result = await postController.addComment(id, user.id, body.content);
 
     if (!result.success) {
       return NextResponse.json({ error: result.message }, { status: result.status });
@@ -45,34 +37,27 @@ export async function POST(request: NextRequest, context: RouteContext) {
       message: 'Comentariul a fost adăugat cu succes!',
       comment: result.comment
     }, { status: 201 });
-
-  } catch (error: any) {
+  } catch (error) {
+    console.error('[POST /api/posts/[id]/comments]', error);
     return NextResponse.json(
-      { error: error.message || 'Eroare la adăugarea comentariului.' },
+      { error: 'Eroare internă la adăugarea comentariului.' },
       { status: 500 }
     );
   }
 }
 
-// DELETE: Șterge un comentariu (doar autorul sau ADMIN)
-export async function DELETE(request: NextRequest, _context: RouteContext) {
+// DELETE: Șterge un comentariu (verificând apartenența la articolul [id], autorul sau ADMIN)
+export async function DELETE(request: NextRequest, context: RouteContext) {
   try {
-    const tokenVal = request.cookies.get('auth-token')?.value;
-    if (!tokenVal) {
+    const user = await getAuthenticatedUser(request);
+    if (!user) {
       return NextResponse.json(
         { error: 'Trebuie să fii autentificat pentru a șterge un comentariu.' },
         { status: 401 }
       );
     }
 
-    const payload = await verifyToken(tokenVal);
-    if (!payload?.email) {
-      return NextResponse.json(
-        { error: 'Sesiune invalidă sau expirată.' },
-        { status: 401 }
-      );
-    }
-
+    const { id } = await context.params;
     const body = await request.json();
     if (!body.commentId) {
       return NextResponse.json(
@@ -81,10 +66,11 @@ export async function DELETE(request: NextRequest, _context: RouteContext) {
       );
     }
 
-    const result = await postController.deleteComment(body.commentId, {
-      email: payload.email,
-      role: payload.role
-    });
+    const result = await postController.deleteComment(
+      body.commentId,
+      { id: user.id, email: user.email, role: user.role },
+      id
+    );
 
     if (!result.success) {
       return NextResponse.json({ error: result.message }, { status: result.status });
@@ -93,10 +79,10 @@ export async function DELETE(request: NextRequest, _context: RouteContext) {
     return NextResponse.json({
       message: result.message
     }, { status: 200 });
-
-  } catch (error: any) {
+  } catch (error) {
+    console.error('[DELETE /api/posts/[id]/comments]', error);
     return NextResponse.json(
-      { error: error.message || 'Eroare la ștergerea comentariului.' },
+      { error: 'Eroare internă la ștergerea comentariului.' },
       { status: 500 }
     );
   }

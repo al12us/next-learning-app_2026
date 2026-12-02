@@ -1,8 +1,6 @@
 import Link from 'next/link';
-import Image from 'next/image';
 import { notFound } from 'next/navigation';
-import { cookies } from 'next/headers';
-import { verifyToken } from '@/lib/auth';
+import { getAuthenticatedUser } from '@/lib/session';
 import { postController } from '@/controllers/postController';
 import CommentsSection from '@/components/CommentsSection';
 import PostCard from '@/components/PostCard';
@@ -16,19 +14,17 @@ export const dynamic = 'force-dynamic';
 export default async function PostDetailPage({ params }: PageProps) {
   const { id } = await params;
 
-  // Preluăm sesiunea utilizatorului din JWT
-  const cookieStore = await cookies();
-  const token = cookieStore.get('auth-token')?.value;
-  const currentUser = token ? await verifyToken(token) : null;
+  const authUser = await getAuthenticatedUser();
+  const safeCurrentUser = authUser
+    ? { id: authUser.id, name: authUser.name, role: authUser.role }
+    : null;
 
-  // Preluăm detaliile articolului din baza de date
-  const post = await postController.getById(id, currentUser ? Number(currentUser.sub) : undefined);
+  const post = await postController.getById(id, authUser?.id);
 
   if (!post) {
     notFound();
   }
 
-  // Formatare dată
   const formattedDate = new Date(post.createdAt).toLocaleDateString('ro-RO', {
     day: 'numeric',
     month: 'long',
@@ -37,14 +33,17 @@ export default async function PostDetailPage({ params }: PageProps) {
 
   return (
     <main className="app-container animate-fade-in" style={{ maxWidth: '840px', paddingBottom: '60px' }}>
-      {/* Buton Înapoi */}
-      <div style={{ marginBottom: '24px' }}>
+      {/* Bara de sus: Buton Înapoi + Dată publicare */}
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '24px', flexWrap: 'wrap', gap: '12px' }}>
         <Link href="/posts" className="btn btn-ghost btn-sm" style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
           ⬅ Înapoi la toate articolele
         </Link>
+        <span style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>
+          📅 Publicat pe {formattedDate}
+        </span>
       </div>
 
-      {/* Articolul Complet randat ca PostCard interactiv cu butoane de Like și Editare */}
+      {/* Articolul complet */}
       <div style={{ marginBottom: '32px' }}>
         <PostCard
           post={{
@@ -52,14 +51,14 @@ export default async function PostDetailPage({ params }: PageProps) {
             title: post.title,
             author: post.author,
             authorId: post.authorId,
-            authorEmail: post.authorEmail,
             content: post.content,
             imageUrl: post.imageUrl,
             likesCount: post.likesCount,
             commentsCount: post.commentsCount,
             isLiked: post.isLiked
           }}
-          currentUser={currentUser}
+          currentUser={safeCurrentUser}
+          isDetailView={true}
         />
       </div>
 
@@ -67,7 +66,7 @@ export default async function PostDetailPage({ params }: PageProps) {
       <CommentsSection
         postId={post.id}
         initialComments={post.comments}
-        currentUser={currentUser}
+        currentUser={safeCurrentUser}
       />
     </main>
   );

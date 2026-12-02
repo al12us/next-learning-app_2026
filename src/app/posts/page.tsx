@@ -2,8 +2,7 @@ import Link from 'next/link';
 import PostForm from '@/components/PostForm';
 import PostCard from '@/components/PostCard';
 import { postController } from '@/controllers/postController';
-import { cookies } from 'next/headers';
-import { verifyToken } from '@/lib/auth';
+import { getAuthenticatedUser } from '@/lib/session';
 import { Metadata } from 'next';
 
 export const metadata: Metadata = {
@@ -14,13 +13,14 @@ export const metadata: Metadata = {
 export const dynamic = 'force-dynamic';
 
 export default async function PostsPage() {
-  // Preluăm sesiunea utilizatorului din cookie-ul JWT pe Server
-  const cookieStore = await cookies();
-  const token = cookieStore.get('auth-token')?.value;
-  const currentUser = token ? await verifyToken(token) : null;
+  // Preluăm sesiunea autentificată verificată live din DB (fără a expune email-ul în HTML-ul public)
+  const authUser = await getAuthenticatedUser();
+  const safeCurrentUser = authUser
+    ? { id: authUser.id, name: authUser.name, role: authUser.role }
+    : null;
 
   // Preluăm articolele cu datele de like asociate utilizatorului curent
-  const posts = await postController.getAll(currentUser ? Number(currentUser.sub) : undefined);
+  const posts = await postController.getAll(authUser?.id);
 
   return (
     <main className="app-container animate-fade-in" style={{ maxWidth: '840px' }}>
@@ -45,13 +45,13 @@ export default async function PostsPage() {
           </div>
         ) : (
           posts.map((post) => (
-            <PostCard key={post.id} post={post} currentUser={currentUser} />
+            <PostCard key={post.id} post={post} currentUser={safeCurrentUser} />
           ))
         )}
       </div>
 
       {/* Formularul de Adăugare Articol (sau banner CTA dacă nu este logat) */}
-      <PostForm currentUser={currentUser} />
+      <PostForm currentUser={safeCurrentUser} />
 
       <div style={{ borderTop: '1px solid var(--border-subtle)', paddingTop: '24px', marginTop: '36px' }}>
         <Link href="/" className="btn btn-ghost">

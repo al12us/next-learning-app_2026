@@ -8,8 +8,16 @@ interface User {
   name: string;
   email: string;
   role: string;
-  avatar?: string;
+  avatar?: string | null;
 }
+
+const ALLOWED_IMAGE_MIME_TYPES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/jpg',
+  'image/webp',
+  'image/gif',
+]);
 
 export default function ProfilePage() {
   const [user, setUser] = useState<User | null>(null);
@@ -49,8 +57,13 @@ export default function ProfilePage() {
     const file = e.target.files?.[0];
     if (!file) return;
 
-    if (file.size > 2.5 * 1024 * 1024) {
-      alert("Imaginea este prea mare! Te rugăm să alegi o imagine sub 2.5MB.");
+    if (!ALLOWED_IMAGE_MIME_TYPES.has(file.type)) {
+      alert("Tip de fișier nepermis. Alege o imagine PNG, JPEG, WebP sau GIF.");
+      return;
+    }
+
+    if (file.size > 2 * 1024 * 1024) {
+      alert("Imaginea este prea mare! Te rugăm să alegi o imagine sub 2MB.");
       return;
     }
 
@@ -59,22 +72,23 @@ export default function ProfilePage() {
     const reader = new FileReader();
     reader.onload = async (event) => {
       const base64Avatar = event.target?.result as string;
-      
+
       try {
         const res = await fetch('/api/me/avatar', {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ avatar: base64Avatar })
         });
-        
+
         const data = await res.json();
-        
+
         if (res.ok) {
           setUser(prev => prev ? { ...prev, avatar: data.avatar } : prev);
+          window.dispatchEvent(new Event('auth-updated'));
         } else {
           alert(data.error || "Eroare la actualizarea imaginii");
         }
-      } catch (err) {
+      } catch {
         alert("Eroare de rețea.");
       } finally {
         setUploadingAvatar(false);
@@ -139,11 +153,11 @@ export default function ProfilePage() {
       <main className="app-container animate-fade-in" style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: '80vh' }}>
         <div className="glass-card" style={{ textAlign: 'center', padding: '40px', maxWidth: '400px' }}>
           <div style={{ fontSize: '3rem', marginBottom: '16px' }}>🔒</div>
-          <h1 className="page-title" style={{ fontSize: '1.6rem', marginBottom: '12px' }}>Acces restricționat</h1>
+          <h1 className="page-title" style={{ fontSize: '1.6rem', marginBottom: '12px', justifyContent: 'center' }}>Acces restricționat</h1>
           <p className="page-subtitle" style={{ fontSize: '0.9rem', marginBottom: '24px' }}>
             Trebuie să fii autentificat pentru a vizualiza această pagină.
           </p>
-          <Link href="/login" className="btn btn-primary" style={{ padding: '10px 20px' }}>
+          <Link href="/login?redirect=/profile" className="btn btn-primary" style={{ padding: '10px 20px' }}>
             Mergi la Log In
           </Link>
         </div>
@@ -159,44 +173,54 @@ export default function ProfilePage() {
       </div>
 
       <div className="glass-card" style={{ padding: '32px', display: 'flex', flexDirection: 'column', gap: '24px' }}>
-        
-        {/* Avatar & Header */}
+
+        {/* Avatar & Header (randat cu <img> sigur în loc de CSS url()) */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '20px', borderBottom: '1px solid var(--border-subtle)', paddingBottom: '24px' }}>
-          
-          <input 
-            type="file" 
-            accept="image/*" 
-            ref={fileInputRef} 
-            style={{ display: 'none' }} 
-            onChange={handleAvatarChange} 
+
+          <input
+            type="file"
+            accept="image/png,image/jpeg,image/webp,image/gif"
+            ref={fileInputRef}
+            style={{ display: 'none' }}
+            onChange={handleAvatarChange}
           />
 
-          <div 
+          <div
             onClick={() => fileInputRef.current?.click()}
             style={{
               width: '80px', height: '80px', borderRadius: '50%',
-              background: user.avatar ? `url(${user.avatar}) center/cover` : 'var(--gradient-brand)',
+              background: 'var(--gradient-brand)',
               display: 'flex', justifyContent: 'center', alignItems: 'center',
-              fontSize: user.avatar ? '0' : '2rem', color: '#fff', fontWeight: 'bold',
+              fontSize: '2rem', color: '#fff', fontWeight: 'bold',
               boxShadow: '0 4px 20px rgba(99, 102, 241, 0.4)',
               cursor: 'pointer',
               position: 'relative',
-              overflow: 'hidden'
+              overflow: 'hidden',
+              flexShrink: 0,
             }}
             title="Apasă pentru a schimba poza de profil"
           >
-            {!user.avatar && user.name.charAt(0).toUpperCase()}
-            
-            <div style={{
-              position: 'absolute', inset: 0,
-              background: uploadingAvatar ? 'rgba(0,0,0,0.6)' : 'rgba(0,0,0,0.3)',
-              display: 'flex', justifyContent: 'center', alignItems: 'center',
-              opacity: uploadingAvatar ? 1 : 0,
-              transition: 'opacity 0.2s',
-              fontSize: '1rem'
-            }}
-            onMouseOver={(e) => !uploadingAvatar && (e.currentTarget.style.opacity = '1')}
-            onMouseOut={(e) => !uploadingAvatar && (e.currentTarget.style.opacity = '0')}
+            {user.avatar ? (
+              <img
+                src={user.avatar}
+                alt={`Avatar ${user.name}`}
+                style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+              />
+            ) : (
+              user.name.charAt(0).toUpperCase()
+            )}
+
+            <div
+              style={{
+                position: 'absolute', inset: 0,
+                background: uploadingAvatar ? 'rgba(0,0,0,0.6)' : 'rgba(0,0,0,0.35)',
+                display: 'flex', justifyContent: 'center', alignItems: 'center',
+                opacity: uploadingAvatar ? 1 : 0,
+                transition: 'opacity 0.2s',
+                fontSize: '1rem'
+              }}
+              onMouseOver={(e) => !uploadingAvatar && (e.currentTarget.style.opacity = '1')}
+              onMouseOut={(e) => !uploadingAvatar && (e.currentTarget.style.opacity = '0')}
             >
               {uploadingAvatar ? '⏳' : '📷'}
             </div>
@@ -231,7 +255,7 @@ export default function ProfilePage() {
           <h3 style={{ fontSize: '1.1rem', marginBottom: '16px', fontWeight: '600', display: 'flex', alignItems: 'center', gap: '8px' }}>
             🔒 Securitate Cont
           </h3>
-          
+
           {!showPasswordForm ? (
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
               <div>
@@ -280,6 +304,7 @@ export default function ProfilePage() {
                     value={newPassword}
                     onChange={(e) => setNewPassword(e.target.value)}
                     required
+                    minLength={8}
                   />
                 </div>
                 <div>
@@ -291,6 +316,7 @@ export default function ProfilePage() {
                     value={confirmPassword}
                     onChange={(e) => setConfirmPassword(e.target.value)}
                     required
+                    minLength={8}
                   />
                 </div>
               </div>

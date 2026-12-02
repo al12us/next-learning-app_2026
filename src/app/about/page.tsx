@@ -101,7 +101,7 @@ export default function AboutPage() {
           <div>
             <h2 style={{ fontSize: '1.4rem', marginBottom: '12px' }}>🧪 Exemplu: Client Component</h2>
             <p style={{ color: 'var(--text-secondary)', fontSize: '0.92rem', lineHeight: '1.5' }}>
-              Componenta de mai jos include directiva <code>'use client'</code> și gestionează starea interactivă prin hook-ul <code>useState</code>.
+              Componenta de mai jos include directiva <code>&apos;use client&apos;</code> și gestionează starea interactivă prin hook-ul <code>useState</code>.
             </p>
             <Counter />
           </div>

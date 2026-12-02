@@ -1,5 +1,9 @@
 import { prisma } from '@/lib/prisma';
+import { AppError } from '@/lib/security';
 import bcrypt from 'bcryptjs';
+
+const MAX_RESET_TOKENS_IN_MEMORY = 1000;
+const MIN_PASSWORD_LENGTH = 8;
 
 // Store global de rezervă (dacă e nevoie), dar baza primară este SQLite prin Prisma
 declare global {
@@ -17,35 +21,72 @@ function generateToken(): string {
   return Array.from(arr).map(b => b.toString(16).padStart(2, '0')).join('');
 }
 
+function pruneExpiredResetTokens() {
+  const now = Date.now();
+  for (const [token, record] of fallbackResetTokens.entries()) {
+    if (now > record.expiresAt) {
+      fallbackResetTokens.delete(token);
+    }
+  }
+  // Previne creșterea nelimitată în memorie la atacuri de tip flooding
+  while (fallbackResetTokens.size >= MAX_RESET_TOKENS_IN_MEMORY) {
+    const oldestKey = fallbackResetTokens.keys().next().value;
+    if (!oldestKey) break;
+    fallbackResetTokens.delete(oldestKey);
+  }
+}
+
+export interface RegisterInput {
+  name: string;
+  email: string;
+  password: string;
+}
+
+export interface LoginInput {
+  email: string;
+  password: string;
+}
+
 export const authController = {
   // Creează un utilizator nou
-  register: async (data: any) => {
-    if (!data.email) throw new Error("Emailul este obligatoriu.");
+  register: async (data: RegisterInput) => {
+    const nameNorm = typeof data.name === 'string' ? data.name.trim() : '';
+    const emailRaw = typeof data.email === 'string' ? data.email.trim().toLowerCase() : '';
+    const password = typeof data.password === 'string' ? data.password : '';
 
-    const emailNorm = data.email.trim().toLowerCase();
+    if (!nameNorm || nameNorm.length < 2) {
+      throw new AppError("Numele trebuie să aibă cel puțin 2 caractere.", 400);
+    }
+    if (!emailRaw) {
+      throw new AppError("Emailul este obligatoriu.", 400);
+    }
 
     // Validare format email
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    if (!emailRegex.test(emailNorm)) {
-      throw new Error("Adresa de email nu are un format valid (ex: nume@domeniu.com).");
+    if (!emailRegex.test(emailRaw)) {
+      throw new AppError("Adresa de email nu are un format valid (ex: nume@domeniu.com).", 400);
+    }
+
+    if (password.length < MIN_PASSWORD_LENGTH) {
+      throw new AppError(`Parola trebuie să aibă cel puțin ${MIN_PASSWORD_LENGTH} caractere.`, 400);
     }
 
     // Verificăm dacă email-ul există deja în baza de date (Prisma)
-    const existingUser = await prisma.user.findUnique({ where: { email: emailNorm } });
+    const existingUser = await prisma.user.findUnique({ where: { email: emailRaw } });
     if (existingUser) {
-      throw new Error("Acest email este deja folosit.");
+      throw new AppError("Acest email este deja folosit.", 409);
     }
 
-    const role = emailNorm === 'admin@nextapp.ro' ? 'ADMIN' : 'USER';
+    const role = emailRaw === 'admin@nextapp.ro' ? 'ADMIN' : 'USER';
 
     // 🔐 Hashing-ul parolei
-    const hashedPassword = await bcrypt.hash(data.password, 10);
+    const hashedPassword = await bcrypt.hash(password, 10);
 
     // Salvăm în baza de date reală SQLite
     const newUser = await prisma.user.create({
       data: {
-        name: data.name,
-        email: emailNorm,
+        name: nameNorm,
+        email: emailRaw,
         password: hashedPassword,
         role: role
       }
@@ -55,23 +96,27 @@ export const authController = {
   },
 
   // Verifică credențialele
-  login: async (data: any) => {
-    if (!data.email) throw new Error("Emailul este obligatoriu.");
-    const emailNorm = data.email.trim().toLowerCase();
+  login: async (data: LoginInput) => {
+    const emailNorm = typeof data.email === 'string' ? data.email.trim().toLowerCase() : '';
+    const password = typeof data.password === 'string' ? data.password : '';
+
+    if (!emailNorm || !password) {
+      throw new AppError("Email și parolă obligatorii.", 400);
+    }
 
     // Căutăm utilizatorul cu Prisma
     const user = await prisma.user.findUnique({ where: { email: emailNorm } });
 
     // Verificăm dacă utilizatorul există
     if (!user) {
-      throw new Error("Email sau parolă incorectă.");
+      throw new AppError("Email sau parolă incorectă.", 401);
     }
 
-    // 🔐 Comparam parola introdusă cu hash-ul din baza de date
-    const isMatch = await bcrypt.compare(data.password, user.password);
+    // 🔐 Comparăm parola introdusă cu hash-ul din baza de date
+    const isMatch = await bcrypt.compare(password, user.password);
 
     if (!isMatch) {
-      throw new Error("Email sau parolă incorectă.");
+      throw new AppError("Email sau parolă incorectă.", 401);
     }
 
     return { id: user.id, name: user.name, email: user.email, role: user.role };
@@ -89,7 +134,7 @@ export const authController = {
   updateAvatar: async (email: string, avatarData: string) => {
     const emailNorm = email.trim().toLowerCase();
     const user = await prisma.user.findUnique({ where: { email: emailNorm } });
-    if (!user) throw new Error("Utilizatorul nu există.");
+    if (!user) throw new AppError("Utilizatorul nu există.", 404);
 
     const updatedUser = await prisma.user.update({
       where: { email: emailNorm },
@@ -106,6 +151,8 @@ export const authController = {
 
     // Dacă utilizatorul nu există, returnăm null (gestionat diferențiat în dev vs prod)
     if (!user) return null;
+
+    pruneExpiredResetTokens();
 
     // Invalidăm orice token anterior pentru același email
     for (const [t, data] of fallbackResetTokens.entries()) {
@@ -126,21 +173,21 @@ export const authController = {
 
   // Resetează parola folosind token-ul valid
   resetPassword: async (token: string, newPassword: string): Promise<void> => {
-    if (!token) throw new Error("Token invalid sau lipsă.");
-    if (!newPassword || newPassword.length < 6) {
-      throw new Error("Parola trebuie să aibă cel puțin 6 caractere.");
+    if (!token) throw new AppError("Token invalid sau lipsă.", 400);
+    if (!newPassword || newPassword.length < MIN_PASSWORD_LENGTH) {
+      throw new AppError(`Parola trebuie să aibă cel puțin ${MIN_PASSWORD_LENGTH} caractere.`, 400);
     }
 
     const memRecord = fallbackResetTokens.get(token);
     if (!memRecord || Date.now() > memRecord.expiresAt) {
       if (memRecord) fallbackResetTokens.delete(token);
-      throw new Error("Token invalid sau expirat. Solicită un link nou.");
+      throw new AppError("Token invalid sau expirat. Solicită un link nou.", 400);
     }
 
     const user = await prisma.user.findUnique({ where: { email: memRecord.email } });
     if (!user) {
       fallbackResetTokens.delete(token);
-      throw new Error("Utilizatorul nu mai există.");
+      throw new AppError("Utilizatorul nu mai există.", 404);
     }
 
     // 🔐 Hashing-ul noii parole
@@ -176,30 +223,30 @@ export const authController = {
   // Schimbă parola utilizatorului autentificat după verificarea parolei actuale
   changePassword: async (email: string, currentPassword: string, newPassword: string): Promise<void> => {
     if (!currentPassword || !newPassword) {
-      throw new Error("Parola actuală și parola nouă sunt obligatorii.");
+      throw new AppError("Parola actuală și parola nouă sunt obligatorii.", 400);
     }
 
-    if (newPassword.length < 8) {
-      throw new Error("Noua parolă trebuie să aibă cel puțin 8 caractere.");
+    if (newPassword.length < MIN_PASSWORD_LENGTH) {
+      throw new AppError(`Noua parolă trebuie să aibă cel puțin ${MIN_PASSWORD_LENGTH} caractere.`, 400);
     }
 
     const emailNorm = email.trim().toLowerCase();
     const user = await prisma.user.findUnique({ where: { email: emailNorm } });
 
     if (!user) {
-      throw new Error("Utilizatorul nu a fost găsit.");
+      throw new AppError("Utilizatorul nu a fost găsit.", 404);
     }
 
     // Verificăm dacă parola actuală introdusă este corectă
     const isMatch = await bcrypt.compare(currentPassword, user.password);
     if (!isMatch) {
-      throw new Error("Parola actuală este incorectă.");
+      throw new AppError("Parola actuală este incorectă.", 400);
     }
 
     // Nu permitem setarea aceleiași parole
     const isSame = await bcrypt.compare(newPassword, user.password);
     if (isSame) {
-      throw new Error("Noua parolă trebuie să fie diferită de cea actuală.");
+      throw new AppError("Noua parolă trebuie să fie diferită de cea actuală.", 400);
     }
 
     // Hashing criptografic al noii parole

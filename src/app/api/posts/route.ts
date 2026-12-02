@@ -1,29 +1,24 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { postController } from '@/controllers/postController';
-import { verifyToken, JwtPayload } from '@/lib/auth';
+import { getAuthenticatedUser } from '@/lib/session';
 
-// Helper: extrage sesiunea utilizatorului din JWT
-async function getAuthSession(request: NextRequest): Promise<JwtPayload | null> {
-  const tokenVal = request.cookies.get('auth-token')?.value;
-  if (!tokenVal) return null;
-  return await verifyToken(tokenVal);
-}
-
-// GET: public
-export async function GET() {
+// GET: public (opțional citește sesiunea pentru câmpul isLiked)
+export async function GET(request: NextRequest) {
   try {
-    const posts = await postController.getAll();
+    const user = await getAuthenticatedUser(request);
+    const posts = await postController.getAll(user?.id);
     return NextResponse.json(posts);
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message || "Eroare la preluarea articolelor" }, { status: 500 });
+  } catch (error) {
+    console.error('[GET /api/posts]', error);
+    return NextResponse.json({ error: "Eroare la preluarea articolelor." }, { status: 500 });
   }
 }
 
-// POST: doar utilizatori autentificați, autorul este forțat din contul de autentificare
+// POST: doar utilizatori autentificați și existenți în DB
 export async function POST(request: NextRequest) {
   try {
-    const session = await getAuthSession(request);
-    if (!session) {
+    const user = await getAuthenticatedUser(request);
+    if (!user) {
       return NextResponse.json(
         { error: "Trebuie să fii autentificat pentru a publica un articol." },
         { status: 401 }
@@ -31,7 +26,6 @@ export async function POST(request: NextRequest) {
     }
 
     const body = await request.json();
-
     if (!body.title?.trim() || !body.content?.trim()) {
       return NextResponse.json(
         { error: "Titlul și conținutul articolului sunt obligatorii." },
@@ -39,28 +33,29 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Numele autorului este securizat și legat direct de utilizatorul conectat
     const newPost = await postController.create({
       title: body.title,
       content: body.content,
-      author: session.name,
-      email: session.email
+      author: user.name,
+      authorId: user.id,
+      email: user.email,
     });
 
     return NextResponse.json({
       message: "Articolul a fost salvat cu succes în baza de date!",
       post: newPost
     }, { status: 201 });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message || "Eroare la crearea articolului" }, { status: 500 });
+  } catch (error) {
+    console.error('[POST /api/posts]', error);
+    return NextResponse.json({ error: "Eroare la crearea articolului." }, { status: 500 });
   }
 }
 
-// PUT: doar autorul sau un ADMIN poate edita
+// PUT: doar autorul sau un ADMIN (rol verificat live din DB)
 export async function PUT(request: NextRequest) {
   try {
-    const session = await getAuthSession(request);
-    if (!session) {
+    const user = await getAuthenticatedUser(request);
+    if (!user) {
       return NextResponse.json(
         { error: "Trebuie să fii autentificat pentru a edita acest articol." },
         { status: 401 }
@@ -74,8 +69,8 @@ export async function PUT(request: NextRequest) {
 
     const result = await postController.update(
       body.id,
-      body,
-      { email: session.email, role: session.role }
+      { title: body.title, content: body.content },
+      { id: user.id, email: user.email, role: user.role }
     );
 
     if (!result.success) {
@@ -86,16 +81,17 @@ export async function PUT(request: NextRequest) {
       message: "Articolul a fost actualizat cu succes în baza de date!",
       post: result.post
     });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message || "Eroare la actualizarea articolului" }, { status: 500 });
+  } catch (error) {
+    console.error('[PUT /api/posts]', error);
+    return NextResponse.json({ error: "Eroare la actualizarea articolului." }, { status: 500 });
   }
 }
 
-// DELETE: doar autorul sau un ADMIN poate șterge
+// DELETE: doar autorul sau un ADMIN (rol verificat live din DB)
 export async function DELETE(request: NextRequest) {
   try {
-    const session = await getAuthSession(request);
-    if (!session) {
+    const user = await getAuthenticatedUser(request);
+    if (!user) {
       return NextResponse.json(
         { error: "Trebuie să fii autentificat pentru a șterge acest articol." },
         { status: 401 }
@@ -109,7 +105,7 @@ export async function DELETE(request: NextRequest) {
 
     const result = await postController.delete(
       body.id,
-      { email: session.email, role: session.role }
+      { id: user.id, email: user.email, role: user.role }
     );
 
     if (!result.success) {
@@ -120,7 +116,8 @@ export async function DELETE(request: NextRequest) {
       message: "Articolul a fost șters cu succes din baza de date!",
       post: result.post
     });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message || "Eroare la ștergerea articolului" }, { status: 500 });
+  } catch (error) {
+    console.error('[DELETE /api/posts]', error);
+    return NextResponse.json({ error: "Eroare la ștergerea articolului." }, { status: 500 });
   }
 }

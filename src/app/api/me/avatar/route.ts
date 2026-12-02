@@ -1,20 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { authController } from '@/controllers/authController';
-import { verifyToken } from '@/lib/auth';
+import { getAuthenticatedUser } from '@/lib/session';
+import { AppError, isValidAvatarDataUrl } from '@/lib/security';
 
 export async function PUT(request: NextRequest) {
   try {
-    const tokenVal = request.cookies.get('auth-token')?.value;
-
-    if (!tokenVal) {
+    const user = await getAuthenticatedUser(request);
+    if (!user) {
       return NextResponse.json({ error: 'Neautorizat' }, { status: 401 });
-    }
-
-    // Verificăm și decodăm JWT-ul criptografic
-    const payload = await verifyToken(tokenVal);
-
-    if (!payload?.email) {
-      return NextResponse.json({ error: 'Token invalid' }, { status: 401 });
     }
 
     const body = await request.json();
@@ -24,17 +17,25 @@ export async function PUT(request: NextRequest) {
       return NextResponse.json({ error: 'Imagine lipsă' }, { status: 400 });
     }
 
-    // Verificăm dimensiunea (aprox 2MB în base64)
-    if (avatar.length > 2.8 * 1024 * 1024) {
+    if (typeof avatar === 'string' && avatar.length > 2.8 * 1024 * 1024) {
       return NextResponse.json({ error: 'Imaginea este prea mare (maxim 2MB).' }, { status: 400 });
     }
 
-    // Salvăm avatarul (base64)
-    await authController.updateAvatar(payload.email, avatar);
+    if (!isValidAvatarDataUrl(avatar)) {
+      return NextResponse.json(
+        { error: 'Format invalid. Sunt permise doar imagini PNG, JPEG, WebP sau GIF.' },
+        { status: 400 }
+      );
+    }
+
+    await authController.updateAvatar(user.email, avatar);
 
     return NextResponse.json({ message: 'Avatar actualizat cu succes', avatar }, { status: 200 });
-
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message || 'Eroare internă' }, { status: 500 });
+  } catch (error) {
+    if (error instanceof AppError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    console.error('[PUT /api/me/avatar]', error);
+    return NextResponse.json({ error: 'Eroare internă a serverului' }, { status: 500 });
   }
 }

@@ -10,7 +10,6 @@ export interface Post {
   title: string;
   author: string;
   authorId?: number | null;
-  authorEmail?: string | null;
   content: string;
   imageUrl?: string | null;
   likesCount?: number;
@@ -19,34 +18,52 @@ export interface Post {
 }
 
 export interface CurrentUser {
-  email: string;
+  id?: number;
+  sub?: string;
   role: 'ADMIN' | 'USER';
   name?: string;
-  sub?: string;
 }
 
 interface PostCardProps {
   post: Post;
   currentUser?: CurrentUser | null;
+  isDetailView?: boolean;
 }
 
-export default function PostCard({ post, currentUser }: PostCardProps) {
+export default function PostCard({ post, currentUser, isDetailView = false }: PostCardProps) {
   const router = useRouter();
   const [isEditing, setIsEditing] = useState(false);
-  const [title, setTitle] = useState(post.title);
-  const [content, setContent] = useState(post.content);
+  const [editTitle, setEditTitle] = useState(post.title);
+  const [editContent, setEditContent] = useState(post.content);
   const [isLoading, setIsLoading] = useState(false);
 
-  // Stări pentru Like Optimist
-  const [isLiked, setIsLiked] = useState(Boolean(post.isLiked));
-  const [likesCount, setLikesCount] = useState(post.likesCount ?? 0);
+  // Stări pentru Like Optimist sincronizate automat cu prop-urile la refresh
+  const propIsLiked = Boolean(post.isLiked);
+  const propLikesCount = post.likesCount ?? 0;
+  const [likeOverride, setLikeOverride] = useState<{
+    baseLiked: boolean;
+    baseCount: number;
+    isLiked: boolean;
+    likesCount: number;
+  } | null>(null);
   const [isLiking, setIsLiking] = useState(false);
 
-  // Verificare drepturi: autorul articolului sau orice ADMIN
-  const isOwner = !!(
-    currentUser?.email &&
-    post.authorEmail &&
-    post.authorEmail.toLowerCase() === currentUser.email.toLowerCase()
+  const hasActiveLikeOverride =
+    likeOverride !== null &&
+    likeOverride.baseLiked === propIsLiked &&
+    likeOverride.baseCount === propLikesCount;
+
+  const isLiked = hasActiveLikeOverride ? likeOverride.isLiked : propIsLiked;
+  const likesCount = hasActiveLikeOverride ? likeOverride.likesCount : propLikesCount;
+
+  const currentUserId = currentUser?.id ?? (currentUser?.sub ? Number(currentUser.sub) : null);
+
+  // Verificare drepturi după ID (fără a expune email-uri publice)
+  const isOwner = Boolean(
+    currentUserId &&
+    post.authorId !== null &&
+    post.authorId !== undefined &&
+    post.authorId === currentUserId
   );
   const isAdmin = currentUser?.role === 'ADMIN';
   const canModify = isOwner || isAdmin;
@@ -57,7 +74,7 @@ export default function PostCard({ post, currentUser }: PostCardProps) {
     e.stopPropagation();
 
     if (!currentUser) {
-      router.push(`/login?redirect=/posts`);
+      router.push(`/login?redirect=${encodeURIComponent(isDetailView ? `/posts/${post.id}` : '/posts')}`);
       return;
     }
 
@@ -67,25 +84,38 @@ export default function PostCard({ post, currentUser }: PostCardProps) {
     const prevLiked = isLiked;
     const prevCount = likesCount;
 
-    // Actualizare optimistă instantă
-    setIsLiked(!prevLiked);
-    setLikesCount(prevLiked ? Math.max(0, prevCount - 1) : prevCount + 1);
+    setLikeOverride({
+      baseLiked: propIsLiked,
+      baseCount: propLikesCount,
+      isLiked: !prevLiked,
+      likesCount: prevLiked ? Math.max(0, prevCount - 1) : prevCount + 1,
+    });
 
     try {
       const res = await fetch(`/api/posts/${post.id}/like`, { method: 'POST' });
       const data = await res.json();
       if (!res.ok) {
-        // Rollback în caz de eroare
-        setIsLiked(prevLiked);
-        setLikesCount(prevCount);
+        setLikeOverride({
+          baseLiked: propIsLiked,
+          baseCount: propLikesCount,
+          isLiked: prevLiked,
+          likesCount: prevCount,
+        });
       } else {
-        setIsLiked(data.liked);
-        setLikesCount(data.likesCount);
+        setLikeOverride({
+          baseLiked: propIsLiked,
+          baseCount: propLikesCount,
+          isLiked: data.liked,
+          likesCount: data.likesCount,
+        });
       }
     } catch {
-      // Rollback la eroare de rețea
-      setIsLiked(prevLiked);
-      setLikesCount(prevCount);
+      setLikeOverride({
+        baseLiked: propIsLiked,
+        baseCount: propLikesCount,
+        isLiked: prevLiked,
+        likesCount: prevCount,
+      });
     } finally {
       setIsLiking(false);
     }
@@ -109,7 +139,11 @@ export default function PostCard({ post, currentUser }: PostCardProps) {
         return;
       }
 
-      router.refresh();
+      if (isDetailView) {
+        router.push('/posts');
+      } else {
+        router.refresh();
+      }
     } catch (err) {
       console.error(err);
       alert('Eroare de conexiune la ștergerea articolului.');
@@ -120,14 +154,14 @@ export default function PostCard({ post, currentUser }: PostCardProps) {
 
   // ─── ACTUALIZARE ARTICOL ────────────────────────────────────
   const handleUpdate = async () => {
-    if (!title.trim() || !content.trim()) return;
+    if (!editTitle.trim() || !editContent.trim()) return;
     setIsLoading(true);
 
     try {
       const res = await fetch('/api/posts', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: post.id, title, content }),
+        body: JSON.stringify({ id: post.id, title: editTitle, content: editContent }),
       });
 
       const data = await res.json();
@@ -146,6 +180,20 @@ export default function PostCard({ post, currentUser }: PostCardProps) {
     }
   };
 
+  const coverImage = post.imageUrl ? (
+    <div style={{ width: '100%', height: isDetailView ? '300px' : '220px', position: 'relative', marginBottom: '16px', borderRadius: '10px', overflow: 'hidden' }}>
+      <Image
+        src={post.imageUrl}
+        alt={`Cover image for ${post.title}`}
+        fill
+        style={{ objectFit: 'cover' }}
+        className={isDetailView ? undefined : 'hover-scale'}
+        sizes="(max-width: 768px) 100vw, (max-width: 1200px) 50vw, 33vw"
+        priority={post.id <= 2 || isDetailView}
+      />
+    </div>
+  ) : null;
+
   return (
     <article className="glass-card" style={{ padding: '24px' }}>
       {isEditing ? (
@@ -155,8 +203,8 @@ export default function PostCard({ post, currentUser }: PostCardProps) {
             <label className="form-label">Titlul Articolului</label>
             <input
               className="form-input"
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
+              value={editTitle}
+              onChange={(e) => setEditTitle(e.target.value)}
               placeholder="Titlu articol..."
             />
           </div>
@@ -165,9 +213,9 @@ export default function PostCard({ post, currentUser }: PostCardProps) {
             <label className="form-label">Conținut</label>
             <textarea
               className="form-textarea"
-              style={{ minHeight: '90px', resize: 'vertical' }}
-              value={content}
-              onChange={(e) => setContent(e.target.value)}
+              style={{ minHeight: '120px', resize: 'vertical' }}
+              value={editContent}
+              onChange={(e) => setEditContent(e.target.value)}
               placeholder="Conținutul..."
             />
           </div>
@@ -183,8 +231,8 @@ export default function PostCard({ post, currentUser }: PostCardProps) {
             <button
               onClick={() => {
                 setIsEditing(false);
-                setTitle(post.title);
-                setContent(post.content);
+                setEditTitle(post.title);
+                setEditContent(post.content);
               }}
               className="btn btn-ghost btn-sm"
             >
@@ -193,31 +241,28 @@ export default function PostCard({ post, currentUser }: PostCardProps) {
           </div>
         </div>
       ) : (
-        // ── Modul Vizualizare ──
+        // ── Modul Vizualizare (randează direct prop-urile actuale) ──
         <div style={{ display: 'flex', flexDirection: 'column' }}>
-          {post.imageUrl && (
-            <Link
-              href={`/posts/${post.id}`}
-              style={{ width: '100%', height: '220px', position: 'relative', marginBottom: '16px', borderRadius: '10px', overflow: 'hidden', display: 'block' }}
-            >
-              <Image 
-                src={post.imageUrl} 
-                alt={`Cover image for ${post.title}`}
-                fill
-                style={{ objectFit: 'cover', transition: 'transform 0.3s ease' }}
-                className="hover-scale"
-                sizes="(max-width: 768px) 100vw, (max-width: 1200px) 50vw, 33vw"
-                priority={post.id <= 2}
-              />
-            </Link>
+          {coverImage && (
+            isDetailView ? coverImage : (
+              <Link href={`/posts/${post.id}`} style={{ display: 'block' }}>
+                {coverImage}
+              </Link>
+            )
           )}
 
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '12px', marginBottom: '10px' }}>
-            <Link href={`/posts/${post.id}`} style={{ textDecoration: 'none', color: 'inherit' }}>
-              <h2 style={{ fontSize: '1.3rem', color: 'var(--text-primary)', lineHeight: '1.4', cursor: 'pointer', transition: 'color 0.2s' }}>
-                {title}
-              </h2>
-            </Link>
+            {isDetailView ? (
+              <h1 style={{ fontSize: '1.65rem', color: 'var(--text-primary)', lineHeight: '1.35' }}>
+                {post.title}
+              </h1>
+            ) : (
+              <Link href={`/posts/${post.id}`} style={{ textDecoration: 'none', color: 'inherit' }}>
+                <h2 style={{ fontSize: '1.3rem', color: 'var(--text-primary)', lineHeight: '1.4', cursor: 'pointer', transition: 'color 0.2s' }}>
+                  {post.title}
+                </h2>
+              </Link>
+            )}
             <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
               {isOwner && (
                 <span className="badge badge-cyan" style={{ fontSize: '0.72rem', textTransform: 'none' }}>
@@ -239,14 +284,15 @@ export default function PostCard({ post, currentUser }: PostCardProps) {
             <span>✍️ Autor: <strong style={{ color: '#c7d2fe' }}>{post.author}</strong></span>
           </div>
 
-          <p style={{ color: 'var(--text-secondary)', fontSize: '0.95rem', lineHeight: '1.6', marginBottom: '16px' }}>
-            {content.length > 220 ? `${content.slice(0, 220)}...` : content}
+          <p style={{ color: 'var(--text-secondary)', fontSize: isDetailView ? '1.02rem' : '0.95rem', lineHeight: '1.65', marginBottom: '16px', whiteSpace: 'pre-wrap' }}>
+            {isDetailView || post.content.length <= 220
+              ? post.content
+              : `${post.content.slice(0, 220)}...`}
           </p>
 
           {/* Bara socială: Like-uri, Comentarii și Acțiuni */}
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderTop: '1px solid var(--border-subtle)', paddingTop: '16px', flexWrap: 'wrap', gap: '10px' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-              {/* Buton Like Optimist */}
               <button
                 type="button"
                 onClick={handleToggleLike}
@@ -272,39 +318,51 @@ export default function PostCard({ post, currentUser }: PostCardProps) {
                 <span style={{ fontWeight: '600' }}>{likesCount}</span>
               </button>
 
-              {/* Contor Comentarii cu Link direct */}
-              <Link
-                href={`/posts/${post.id}`}
-                className="btn btn-ghost btn-sm"
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '6px',
-                  padding: '6px 12px',
-                  borderRadius: '20px',
-                  color: 'var(--text-secondary)',
-                  textDecoration: 'none',
-                  fontSize: '0.85rem'
-                }}
-              >
-                <span>💬</span>
-                <span>{post.commentsCount ?? 0} {post.commentsCount === 1 ? 'comentariu' : 'comentarii'}</span>
-              </Link>
+              {isDetailView ? (
+                <span style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: '6px', padding: '6px 10px' }}>
+                  <span>💬</span>
+                  <span>{post.commentsCount ?? 0} {post.commentsCount === 1 ? 'comentariu' : 'comentarii'}</span>
+                </span>
+              ) : (
+                <Link
+                  href={`/posts/${post.id}`}
+                  className="btn btn-ghost btn-sm"
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                    padding: '6px 12px',
+                    borderRadius: '20px',
+                    color: 'var(--text-secondary)',
+                    textDecoration: 'none',
+                    fontSize: '0.85rem'
+                  }}
+                >
+                  <span>💬</span>
+                  <span>{post.commentsCount ?? 0} {post.commentsCount === 1 ? 'comentariu' : 'comentarii'}</span>
+                </Link>
+              )}
             </div>
 
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <Link
-                href={`/posts/${post.id}`}
-                className="btn btn-secondary btn-sm"
-                style={{ padding: '6px 14px', fontSize: '0.82rem' }}
-              >
-                Citește Tot ➔
-              </Link>
+              {!isDetailView && (
+                <Link
+                  href={`/posts/${post.id}`}
+                  className="btn btn-secondary btn-sm"
+                  style={{ padding: '6px 14px', fontSize: '0.82rem' }}
+                >
+                  Citește Tot ➔
+                </Link>
+              )}
 
               {canModify && (
                 <>
                   <button
-                    onClick={() => setIsEditing(true)}
+                    onClick={() => {
+                      setEditTitle(post.title);
+                      setEditContent(post.content);
+                      setIsEditing(true);
+                    }}
                     className="btn btn-warning btn-sm"
                     style={{ padding: '6px 10px' }}
                     title="Editează articolul"

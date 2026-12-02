@@ -1,18 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { authController } from '@/controllers/authController';
-import { verifyToken } from '@/lib/auth';
+import { getAuthenticatedUser } from '@/lib/session';
+import { AppError } from '@/lib/security';
 
 export async function POST(request: NextRequest) {
   try {
-    const tokenVal = request.cookies.get('auth-token')?.value;
-
-    if (!tokenVal) {
+    const user = await getAuthenticatedUser(request);
+    if (!user) {
       return NextResponse.json({ error: 'Neautorizat! Trebuie să fii autentificat.' }, { status: 401 });
-    }
-
-    const payload = await verifyToken(tokenVal);
-    if (!payload?.email) {
-      return NextResponse.json({ error: 'Sesiune invalidă sau expirată.' }, { status: 401 });
     }
 
     const body = await request.json();
@@ -22,7 +17,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Parola actuală și parola nouă sunt obligatorii.' }, { status: 400 });
     }
 
-    if (newPassword.length < 8) {
+    if (typeof newPassword !== 'string' || newPassword.length < 8) {
       return NextResponse.json({ error: 'Noua parolă trebuie să aibă cel puțin 8 caractere.' }, { status: 400 });
     }
 
@@ -30,16 +25,16 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Noua parolă și confirmarea parolei nu coincid.' }, { status: 400 });
     }
 
-    // Efectuăm schimbarea securizată
-    await authController.changePassword(payload.email, currentPassword, newPassword);
+    await authController.changePassword(user.email, currentPassword, newPassword);
 
     return NextResponse.json({
       message: 'Parola a fost modificată cu succes!'
     }, { status: 200 });
-
-  } catch (error: any) {
-    return NextResponse.json({
-      error: error.message || 'Eroare la schimbarea parolei.'
-    }, { status: 400 });
+  } catch (error) {
+    if (error instanceof AppError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    console.error('[POST /api/me/change-password]', error);
+    return NextResponse.json({ error: 'Eroare internă la schimbarea parolei.' }, { status: 500 });
   }
 }

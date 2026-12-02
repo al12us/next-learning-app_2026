@@ -35,7 +35,7 @@ export default function RegisterPage() {
           router.push('/login');
         }, 1500);
       }
-    } catch (err) {
+    } catch {
       setStatus({ type: 'error', message: 'Eroare de rețea.' });
     } finally {
       setIsLoading(false);
@@ -84,16 +84,16 @@ export default function RegisterPage() {
           </div>
 
           <div className="form-group">
-            <label className="form-label" htmlFor="password">Parolă</label>
+            <label className="form-label" htmlFor="password">Parolă (minim 8 caractere)</label>
             <input
               id="password"
               type="password"
               className="form-input"
-              placeholder="••••••••"
+              placeholder="Minim 8 caractere"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               required
-              minLength={6}
+              minLength={8}
             />
           </div>
 

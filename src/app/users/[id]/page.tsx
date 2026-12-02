@@ -105,7 +105,7 @@ export default async function UserDetailPage({ params }: PageProps) {
             <h3 style={{ fontSize: '1rem', color: '#6ee7b7', marginBottom: '14px' }}>🏢 Companie & Misiune</h3>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', fontSize: '0.9rem', color: 'var(--text-secondary)' }}>
               <div><strong style={{ color: 'var(--text-primary)' }}>Nume:</strong> {user.company.name}</div>
-              <div style={{ fontStyle: 'italic', color: 'var(--text-muted)' }}>"{user.company.catchPhrase}"</div>
+              <div style={{ fontStyle: 'italic', color: 'var(--text-muted)' }}>&ldquo;{user.company.catchPhrase}&rdquo;</div>
             </div>
           </div>
 

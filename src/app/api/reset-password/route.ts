@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { authController } from '@/controllers/authController';
+import { AppError } from '@/lib/security';
 
 // GET /api/reset-password?token=xxx — verifică dacă token-ul este valid
 export async function GET(request: NextRequest) {
@@ -12,7 +13,6 @@ export async function GET(request: NextRequest) {
 
   return NextResponse.json({ valid: true }, { status: 200 });
 }
-
 
 // POST /api/reset-password — aplică noua parolă
 export async function POST(request: Request) {
@@ -30,8 +30,11 @@ export async function POST(request: Request) {
     await authController.resetPassword(token, newPassword);
 
     return NextResponse.json({ message: 'Parola a fost resetată cu succes! Te poți loga acum.' }, { status: 200 });
-
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message || 'Eroare internă.' }, { status: 400 });
+  } catch (error) {
+    if (error instanceof AppError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    console.error('[POST /api/reset-password]', error);
+    return NextResponse.json({ error: 'Eroare internă la resetarea parolei.' }, { status: 500 });
   }
 }
