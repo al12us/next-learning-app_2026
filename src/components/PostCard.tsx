@@ -180,12 +180,15 @@ export default function PostCard({ post, currentUser, isDetailView = false }: Po
     }
   };
 
+  const isPicsumCover = Boolean(post.imageUrl && post.imageUrl.startsWith('https://picsum.photos/'));
+
   const coverImage = post.imageUrl ? (
     <div style={{ width: '100%', height: isDetailView ? '300px' : '220px', position: 'relative', marginBottom: '16px', borderRadius: '10px', overflow: 'hidden' }}>
       <Image
         src={post.imageUrl}
         alt={`Cover image for ${post.title}`}
         fill
+        unoptimized={!isPicsumCover}
         style={{ objectFit: 'cover' }}
         className={isDetailView ? undefined : 'hover-scale'}
         sizes="(max-width: 768px) 100vw, (max-width: 1200px) 50vw, 33vw"

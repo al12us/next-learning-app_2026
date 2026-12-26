@@ -15,13 +15,17 @@ interface PostFormProps {
   currentUser?: CurrentUser | null;
 }
 
+type AiAction = 'title' | 'content' | 'improve';
+
 export default function PostForm({ currentUser }: PostFormProps) {
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
+  const [imageUrl, setImageUrl] = useState('');
   const [message, setMessage] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
+  const [aiNote, setAiNote] = useState('');
   const [isLoading, setIsLoading] = useState(false);
-  const [isGenerating, setIsGenerating] = useState<'title' | 'content' | null>(null);
+  const [isGenerating, setIsGenerating] = useState<AiAction | null>(null);
   const router = useRouter();
 
   // Dacă utilizatorul nu este autentificat, afișăm un banner de Call-To-Action
@@ -35,7 +39,7 @@ export default function PostForm({ currentUser }: PostFormProps) {
           textAlign: 'center',
           borderRadius: '16px',
           border: '1px dashed var(--border-subtle)',
-          background: 'rgba(15, 23, 42, 0.4)'
+          background: 'rgba(15, 23, 42, 0.4)',
         }}
       >
         <div style={{ fontSize: '2.5rem', marginBottom: '12px' }}>🔒</div>
@@ -57,32 +61,49 @@ export default function PostForm({ currentUser }: PostFormProps) {
     );
   }
 
-  const handleAIGenerate = async (type: 'title' | 'content') => {
-    if (!content.trim() && type === 'title') {
-      alert("Scrie câteva cuvinte în secțiunea Conținut pentru ca AI-ul să poată genera un titlu!");
+  const handleAIGenerate = async (type: AiAction) => {
+    const contextText =
+      type === 'title'
+        ? content.trim() || title.trim()
+        : type === 'improve'
+          ? content.trim()
+          : content.trim() || title.trim() || 'Next.js și React';
+
+    if (contextText.length < 5) {
+      setErrorMessage(
+        type === 'improve'
+          ? 'Scrie cel puțin 5 caractere în conținut pentru a-l putea corecta și îmbunătăți.'
+          : 'Scrie câteva cuvinte în titlu sau conținut (minim 5 caractere) pentru a folosi asistentul AI.'
+      );
       return;
     }
 
     setIsGenerating(type);
     setErrorMessage('');
+    setAiNote('');
 
     try {
       const response = await fetch('/api/ai', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ content: type === 'title' ? content : title || "Next.js", type })
+        body: JSON.stringify({ content: contextText, type }),
       });
 
       const data = await response.json();
 
       if (response.ok && data.success) {
         if (type === 'title') setTitle(data.suggestion);
-        if (type === 'content') setContent(data.suggestion);
+        if (type === 'content' || type === 'improve') setContent(data.suggestion);
+        setAiNote(
+          data.provider === 'gemini'
+            ? '✨ Sugestie generată prin Gemini API.'
+            : '⚡ Sugestie generată cu motorul local (configurează GEMINI_API_KEY pentru modelul Gemini).'
+        );
       } else {
-        alert(data.error || "Eroare la generarea cu AI.");
+        setErrorMessage(data.error || 'Eroare la generarea cu AI.');
       }
     } catch {
-      alert("Eroare de conexiune la asistentul AI.");
+      setErrorMessage('Eroare de conexiune la asistentul AI.');
     } finally {
       setIsGenerating(null);
     }
@@ -95,12 +116,17 @@ export default function PostForm({ currentUser }: PostFormProps) {
     setIsLoading(true);
     setMessage('');
     setErrorMessage('');
+    setAiNote('');
 
     try {
       const response = await fetch('/api/posts', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ title, content }),
+        body: JSON.stringify({
+          title,
+          content,
+          ...(imageUrl.trim() ? { imageUrl: imageUrl.trim() } : {}),
+        }),
       });
 
       const data = await response.json();
@@ -111,12 +137,9 @@ export default function PostForm({ currentUser }: PostFormProps) {
       }
 
       setMessage(data.message || 'Articolul a fost adăugat cu succes!');
-
-      // Resetare câmpuri formular
       setTitle('');
       setContent('');
-
-      // Notificăm Next.js Server Components să re-randeze lista actualizată
+      setImageUrl('');
       router.refresh();
     } catch (err) {
       console.error('Eroare la adăugarea articolului:', err);
@@ -150,19 +173,20 @@ export default function PostForm({ currentUser }: PostFormProps) {
 
       <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
         <div>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
-            <label className="form-label" style={{ margin: 0 }}>Titlul Articolului</label>
-            <button 
-              type="button" 
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px', gap: '8px', flexWrap: 'wrap' }}>
+            <label className="form-label" htmlFor="post-title" style={{ margin: 0 }}>Titlul Articolului</label>
+            <button
+              type="button"
               onClick={() => handleAIGenerate('title')}
               disabled={isGenerating !== null}
-              className="badge badge-purple" 
+              className="badge badge-purple"
               style={{ cursor: 'pointer', background: isGenerating === 'title' ? 'rgba(168, 85, 247, 0.4)' : '' }}
             >
               {isGenerating === 'title' ? '⏳ Gândește...' : '✨ Sugerează Titlu AI'}
             </button>
           </div>
           <input
+            id="post-title"
             className="form-input"
             type="text"
             placeholder="Ex: De ce Next.js 16 este atât de rapid..."
@@ -174,27 +198,57 @@ export default function PostForm({ currentUser }: PostFormProps) {
         </div>
 
         <div>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
-            <label className="form-label" style={{ margin: 0 }}>Conținutul Articolului</label>
-            <button 
-              type="button" 
-              onClick={() => handleAIGenerate('content')}
-              disabled={isGenerating !== null}
-              className="badge badge-indigo" 
-              style={{ cursor: 'pointer', background: isGenerating === 'content' ? 'rgba(99, 102, 241, 0.4)' : '' }}
-            >
-              {isGenerating === 'content' ? '⏳ Gândește...' : '✨ Generează Extindere AI'}
-            </button>
+          <label className="form-label" htmlFor="post-cover-url">Imagine Cover (opțional, URL HTTPS)</label>
+          <input
+            id="post-cover-url"
+            className="form-input"
+            type="url"
+            placeholder="https://picsum.photos/seed/nextjs/800/400 (gol = generată automat)"
+            value={imageUrl}
+            onChange={(e) => setImageUrl(e.target.value)}
+            disabled={isGenerating !== null}
+          />
+        </div>
+
+        <div>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px', gap: '8px', flexWrap: 'wrap' }}>
+            <label className="form-label" htmlFor="post-content" style={{ margin: 0 }}>Conținutul Articolului</label>
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                onClick={() => handleAIGenerate('improve')}
+                disabled={isGenerating !== null}
+                className="badge badge-cyan"
+                style={{ cursor: 'pointer', background: isGenerating === 'improve' ? 'rgba(56, 189, 248, 0.35)' : '' }}
+              >
+                {isGenerating === 'improve' ? '⏳ Corectează...' : '🪄 Îmbunătățește / Corectează'}
+              </button>
+              <button
+                type="button"
+                onClick={() => handleAIGenerate('content')}
+                disabled={isGenerating !== null}
+                className="badge badge-indigo"
+                style={{ cursor: 'pointer', background: isGenerating === 'content' ? 'rgba(99, 102, 241, 0.4)' : '' }}
+              >
+                {isGenerating === 'content' ? '⏳ Gândește...' : '✨ Extinde cu AI'}
+              </button>
+            </div>
           </div>
           <textarea
+            id="post-content"
             className="form-textarea"
-            style={{ minHeight: '110px', resize: 'vertical' }}
-            placeholder="Scrie câteva rânduri despre subiectul tău (ex: react, next, api, frontend)..."
+            style={{ minHeight: '130px', resize: 'vertical' }}
+            placeholder="Scrie câteva rânduri despre subiectul tău (ex: react, next, typescript, api)..."
             value={content}
             onChange={(e) => setContent(e.target.value)}
             required
             disabled={isGenerating !== null}
           />
+          {aiNote && (
+            <div style={{ marginTop: '6px', fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+              {aiNote}
+            </div>
+          )}
         </div>
 
         <button
@@ -207,7 +261,6 @@ export default function PostForm({ currentUser }: PostFormProps) {
         </button>
       </form>
 
-      {/* Mesaj de confirmare */}
       {message && (
         <div
           className="animate-fade-in"
@@ -224,7 +277,7 @@ export default function PostForm({ currentUser }: PostFormProps) {
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            gap: '8px'
+            gap: '8px',
           }}
         >
           <span>✅</span>
@@ -232,7 +285,6 @@ export default function PostForm({ currentUser }: PostFormProps) {
         </div>
       )}
 
-      {/* Mesaj de eroare */}
       {errorMessage && (
         <div
           className="animate-fade-in"
@@ -249,7 +301,7 @@ export default function PostForm({ currentUser }: PostFormProps) {
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            gap: '8px'
+            gap: '8px',
           }}
         >
           <span>❌</span>

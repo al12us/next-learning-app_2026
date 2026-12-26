@@ -1,5 +1,6 @@
+import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
-import { parsePositiveInt } from '@/lib/security';
+import { parsePositiveInt, validateSafeCoverImageUrl } from '@/lib/security';
 
 export interface PostRequester {
   id: number;
@@ -7,38 +8,102 @@ export interface PostRequester {
   role: 'ADMIN' | 'USER';
 }
 
+export type PostSortOption = 'newest' | 'popular';
+
+export interface PostListOptions {
+  currentUserId?: number;
+  query?: string;
+  sort?: PostSortOption;
+  page?: number;
+  pageSize?: number;
+}
+
+function buildPostInclude(currentUserId?: number) {
+  return {
+    author: {
+      select: { id: true, name: true, role: true, avatar: true },
+    },
+    _count: {
+      select: { comments: true, likes: true },
+    },
+    likes: {
+      where: { userId: currentUserId ?? -1 },
+    },
+  } satisfies Prisma.PostInclude;
+}
+
+type PostWithMeta = Prisma.PostGetPayload<{ include: ReturnType<typeof buildPostInclude> }>;
+
+function mapPostSummary(p: PostWithMeta) {
+  return {
+    id: p.id,
+    title: p.title,
+    author: p.author?.name || p.authorName,
+    authorId: p.authorId,
+    content: p.content,
+    imageUrl: p.imageUrl,
+    createdAt: p.createdAt,
+    updatedAt: p.updatedAt,
+    likesCount: p._count.likes,
+    commentsCount: p._count.comments,
+    isLiked: Boolean(p.likes && p.likes.length > 0),
+  };
+}
+
 export const postController = {
   // GET: Returnează toate articolele din baza de date SQLite cu like-uri și număr comentarii (fără PII/email public)
   getAll: async (currentUserId?: number) => {
     const posts = await prisma.post.findMany({
       orderBy: { createdAt: 'desc' },
-      include: {
-        author: {
-          select: { id: true, name: true, role: true, avatar: true }
-        },
-        _count: {
-          select: { comments: true, likes: true }
-        },
-        likes: {
-          where: { userId: currentUserId ?? -1 }
-        }
-      }
+      include: buildPostInclude(currentUserId),
     });
 
-    // Mapează autorul fără a expune emailul către clienții publici
-    return posts.map(p => ({
-      id: p.id,
-      title: p.title,
-      author: p.author?.name || p.authorName,
-      authorId: p.authorId,
-      content: p.content,
-      imageUrl: p.imageUrl,
-      createdAt: p.createdAt,
-      updatedAt: p.updatedAt,
-      likesCount: p._count.likes,
-      commentsCount: p._count.comments,
-      isLiked: Boolean(p.likes && p.likes.length > 0)
-    }));
+    return posts.map(mapPostSummary);
+  },
+
+  // LIST: Returnează articole filtrate, sortate și paginate pentru blog
+  list: async (options: PostListOptions = {}) => {
+    const cleanQuery = options.query?.trim() || '';
+    const sort: PostSortOption = options.sort === 'popular' ? 'popular' : 'newest';
+    const rawPageSize = options.pageSize ?? 5;
+    const pageSize = Math.min(Math.max(1, Number.isInteger(rawPageSize) ? rawPageSize : 5), 50);
+
+    const where: Prisma.PostWhereInput = cleanQuery
+      ? {
+          OR: [
+            { title: { contains: cleanQuery } },
+            { content: { contains: cleanQuery } },
+            { authorName: { contains: cleanQuery } },
+            { author: { is: { name: { contains: cleanQuery } } } },
+          ],
+        }
+      : {};
+
+    const orderBy: Prisma.PostOrderByWithRelationInput[] =
+      sort === 'popular'
+        ? [{ likes: { _count: 'desc' } }, { createdAt: 'desc' }]
+        : [{ createdAt: 'desc' }];
+
+    const totalCount = await prisma.post.count({ where });
+    const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
+    const requestedPage = options.page && Number.isInteger(options.page) && options.page > 0 ? options.page : 1;
+    const page = Math.min(requestedPage, totalPages);
+
+    const posts = await prisma.post.findMany({
+      where,
+      orderBy,
+      skip: (page - 1) * pageSize,
+      take: pageSize,
+      include: buildPostInclude(options.currentUserId),
+    });
+
+    return {
+      posts: posts.map(mapPostSummary),
+      totalCount,
+      page,
+      pageSize,
+      totalPages,
+    };
   },
 
   // GET: Returnează un articol după ID cu toate comentariile și like-urile (fără PII/email public)
@@ -98,10 +163,18 @@ export const postController = {
   },
 
   // POST: Adaugă un articol nou în SQLite (React escapează nativ la randare — fără double-escaping în DB)
-  create: async (data: { title: string; author?: string; content: string; authorId?: number; email?: string }) => {
+  create: async (data: {
+    title: string;
+    author?: string;
+    content: string;
+    imageUrl?: string;
+    authorId?: number;
+    email?: string;
+  }) => {
     const cleanTitle = (data.title || '').trim();
     const cleanAuthor = (data.author || 'Anonim').trim();
     const cleanContent = (data.content || '').trim();
+    const validatedCover = validateSafeCoverImageUrl(data.imageUrl);
 
     let resolvedAuthorId = data.authorId;
     if (!resolvedAuthorId && data.email) {
@@ -110,7 +183,7 @@ export const postController = {
     }
 
     const randomSeed = Math.floor(Math.random() * 1000);
-    const imageUrl = `https://picsum.photos/seed/${randomSeed}/800/400`;
+    const imageUrl = validatedCover ?? `https://picsum.photos/seed/${randomSeed}/800/400`;
 
     const newPost = await prisma.post.create({
       data: {

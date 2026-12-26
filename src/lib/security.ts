@@ -20,8 +20,11 @@ export function htmlEscape(input: string): string {
  * Previne scurgerea mesajelor interne Prisma / SQLite către client.
  */
 export class AppError extends Error {
-  constructor(message: string, public readonly status: number = 400) {
+  public readonly status: number;
+
+  constructor(message: string, status = 400) {
     super(message);
+    this.status = status;
     this.name = 'AppError';
   }
 }
@@ -61,4 +64,41 @@ export function getSafeRedirectPath(redirectParam: string | null, fallback = '/p
     return fallback;
   }
   return trimmed;
+}
+
+const PRIVATE_HOSTNAMES = new Set(['localhost', '127.0.0.1', '0.0.0.0', '[::1]', '::1']);
+
+/**
+ * Validează opțional un URL extern pentru imaginea de copertă a unui articol.
+ * Acceptă exclusiv HTTPS public (previne javascript:/data:/http nesigur) sau șir gol (null).
+ */
+export function validateSafeCoverImageUrl(value: unknown): string | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== 'string') {
+    throw new AppError('URL-ul imaginii cover este invalid.', 400);
+  }
+
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+
+  if (trimmed.length > 500) {
+    throw new AppError('URL-ul imaginii cover nu poate depăși 500 de caractere.', 400);
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new AppError('Imaginea cover trebuie să fie un URL valid (ex: https://...).', 400);
+  }
+
+  if (parsed.protocol !== 'https:') {
+    throw new AppError('Imaginea cover trebuie să folosească protocolul securizat HTTPS (https://).', 400);
+  }
+
+  if (PRIVATE_HOSTNAMES.has(parsed.hostname.toLowerCase())) {
+    throw new AppError('URL-ul imaginii cover nu poate indica o adresă locală.', 400);
+  }
+
+  return parsed.toString();
 }

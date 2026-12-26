@@ -1,11 +1,32 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { postController } from '@/controllers/postController';
+import { postController, PostSortOption } from '@/controllers/postController';
 import { getAuthenticatedUser } from '@/lib/session';
+import { AppError, parsePositiveInt } from '@/lib/security';
 
-// GET: public (opțional citește sesiunea pentru câmpul isLiked)
+// GET: public (suportă opțional ?q=&sort=&page=&pageSize=, plus isLiked când există sesiune)
 export async function GET(request: NextRequest) {
   try {
     const user = await getAuthenticatedUser(request);
+    const params = request.nextUrl.searchParams;
+    const hasFilterParams =
+      params.has('q') || params.has('sort') || params.has('page') || params.has('pageSize');
+
+    if (hasFilterParams) {
+      const query = params.get('q') ?? '';
+      const sort: PostSortOption = params.get('sort') === 'popular' ? 'popular' : 'newest';
+      const page = parsePositiveInt(params.get('page')) ?? 1;
+      const pageSize = parsePositiveInt(params.get('pageSize')) ?? 5;
+
+      const result = await postController.list({
+        currentUserId: user?.id,
+        query,
+        sort,
+        page,
+        pageSize,
+      });
+      return NextResponse.json(result);
+    }
+
     const posts = await postController.getAll(user?.id);
     return NextResponse.json(posts);
   } catch (error) {
@@ -36,6 +57,7 @@ export async function POST(request: NextRequest) {
     const newPost = await postController.create({
       title: body.title,
       content: body.content,
+      imageUrl: body.imageUrl,
       author: user.name,
       authorId: user.id,
       email: user.email,
@@ -46,6 +68,9 @@ export async function POST(request: NextRequest) {
       post: newPost
     }, { status: 201 });
   } catch (error) {
+    if (error instanceof AppError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
     console.error('[POST /api/posts]', error);
     return NextResponse.json({ error: "Eroare la crearea articolului." }, { status: 500 });
   }

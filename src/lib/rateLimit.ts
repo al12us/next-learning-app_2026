@@ -1,5 +1,3 @@
-import { NextResponse } from 'next/server';
-
 interface RateLimitRecord {
   count: number;
   firstAttemptAt: number;
@@ -57,9 +55,9 @@ export function resetRateLimit(namespace: string, ip: string): void {
   stores.get(namespace)?.delete(ip);
 }
 
-export function rateLimitExceededResponse(remainingMs: number, limit = 5) {
+export function rateLimitExceededResponse(remainingMs: number, limit = 5): Response {
   const minutesLeft = Math.max(1, Math.ceil(remainingMs / 60000));
-  return NextResponse.json(
+  return Response.json(
     { error: `Prea multe încercări. Încearcă din nou în ${minutesLeft} minut${minutesLeft !== 1 ? 'e' : ''}.` },
     {
       status: 429,

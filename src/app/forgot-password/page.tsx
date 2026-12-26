@@ -129,42 +129,44 @@ export default function ForgotPasswordPage() {
                 autoFocus
               />
 
-              {/* 💡 Sugestii rapide pentru testare */}
-              <div style={{ marginTop: '10px', fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-                <span>Conturi test existente în baza de date:</span>
-                <div style={{ display: 'flex', gap: '8px', marginTop: '6px', flexWrap: 'wrap' }}>
-                  <button
-                    type="button"
-                    onClick={() => setEmail('admin@nextapp.ro')}
-                    className="badge"
-                    style={{
-                      cursor: 'pointer',
-                      border: '1px solid rgba(99, 102, 241, 0.4)',
-                      background: 'rgba(99, 102, 241, 0.12)',
-                      color: 'var(--accent-indigo)',
-                      padding: '4px 8px',
-                      borderRadius: '6px',
-                    }}
-                  >
-                    👤 admin@nextapp.ro
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setEmail('user@nextapp.ro')}
-                    className="badge"
-                    style={{
-                      cursor: 'pointer',
-                      border: '1px solid rgba(16, 185, 129, 0.4)',
-                      background: 'rgba(16, 185, 129, 0.12)',
-                      color: '#10b981',
-                      padding: '4px 8px',
-                      borderRadius: '6px',
-                    }}
-                  >
-                    👤 user@nextapp.ro
-                  </button>
+              {/* 💡 Sugestii rapide pentru testare — ascunse automat în producție */}
+              {process.env.NODE_ENV !== 'production' && (
+                <div style={{ marginTop: '10px', fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                  <span>Conturi test existente în baza de date (doar dev):</span>
+                  <div style={{ display: 'flex', gap: '8px', marginTop: '6px', flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      onClick={() => setEmail('admin@nextapp.ro')}
+                      className="badge"
+                      style={{
+                        cursor: 'pointer',
+                        border: '1px solid rgba(99, 102, 241, 0.4)',
+                        background: 'rgba(99, 102, 241, 0.12)',
+                        color: 'var(--accent-indigo)',
+                        padding: '4px 8px',
+                        borderRadius: '6px',
+                      }}
+                    >
+                      👤 admin@nextapp.ro
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEmail('user@nextapp.ro')}
+                      className="badge"
+                      style={{
+                        cursor: 'pointer',
+                        border: '1px solid rgba(16, 185, 129, 0.4)',
+                        background: 'rgba(16, 185, 129, 0.12)',
+                        color: '#10b981',
+                        padding: '4px 8px',
+                        borderRadius: '6px',
+                      }}
+                    >
+                      👤 user@nextapp.ro
+                    </button>
+                  </div>
                 </div>
-              </div>
+              )}
             </div>
 
             <button
